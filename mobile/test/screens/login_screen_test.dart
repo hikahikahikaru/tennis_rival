@@ -16,6 +16,7 @@ void main() {
         .toList();
     expect(fields.map((field) => field.label), ['メールアドレス', 'パスワード']);
     expect(find.text('ログインする'), findsOneWidget);
+    expect(find.text('パスワードを忘れた方はこちら'), findsOneWidget);
     expect(find.text('新規アカウント登録はこちら'), findsOneWidget);
   });
 
@@ -32,6 +33,23 @@ void main() {
     );
 
     await tester.tap(find.text('新規アカウント登録はこちら'));
+
+    expect(pressed, isTrue);
+  });
+
+  testWidgets('パスワード再設定の導線から親Widgetへ通知する', (tester) async {
+    var pressed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: LoginScreen(
+          onSubmit: _successfulSubmit,
+          onForgotPasswordPressed: () => pressed = true,
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('パスワードを忘れた方はこちら'));
 
     expect(pressed, isTrue);
   });
@@ -112,7 +130,9 @@ void main() {
     expect(find.text('ログイン中...'), findsOneWidget);
     final button = tester.widget<ElevatedButton>(find.byType(ElevatedButton));
     expect(button.onPressed, isNull);
-    final signUpButton = tester.widget<TextButton>(find.byType(TextButton));
+    final signUpButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '新規アカウント登録はこちら'),
+    );
     expect(signUpButton.onPressed, isNull);
     await tester.tap(find.byType(ElevatedButton), warnIfMissed: false);
     await tester.pump();
@@ -139,9 +159,14 @@ void main() {
 
     await _tapSubmit(tester);
     await tester.pumpAndSettle();
-    final signUpButton = tester.widget<TextButton>(find.byType(TextButton));
+    final signUpButton = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '新規アカウント登録はこちら'),
+    );
     expect(signUpButton.onPressed, isNull);
-    await tester.tap(find.byType(TextButton), warnIfMissed: false);
+    await tester.tap(
+      find.widgetWithText(TextButton, '新規アカウント登録はこちら'),
+      warnIfMissed: false,
+    );
     await tester.pump();
 
     expect(signUpCallCount, 0);

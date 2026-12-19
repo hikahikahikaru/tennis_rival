@@ -302,6 +302,177 @@ void main() {
       expect(network.status, LogoutStatus.networkError);
       expect(auth.status, LogoutStatus.authError);
     });
+
+    group('password reset', () {
+      test('normalizes email and forwards the redirect URL', () async {
+        final repository = _FakeAuthRepository();
+
+        final result =
+            await AuthService(repository: repository).requestPasswordReset(
+          email: '  takeshi@example.com  ',
+          redirectTo: 'https://app.example.com/reset-password',
+        );
+
+        expect(result.status, PasswordResetRequestStatus.accepted);
+        expect(repository.resetPasswordCallCount, 1);
+        expect(repository.resetPasswordEmail, 'takeshi@example.com');
+        expect(
+          repository.resetPasswordRedirectTo,
+          'https://app.example.com/reset-password',
+        );
+      });
+
+      for (final input in ['', 'invalid-email']) {
+        test('rejects invalid reset email "$input" without a request',
+            () async {
+          final repository = _FakeAuthRepository();
+
+          final result =
+              await AuthService(repository: repository).requestPasswordReset(
+            email: input,
+            redirectTo: 'https://app.example.com/reset-password',
+          );
+
+          expect(result.status, PasswordResetRequestStatus.validationError);
+          expect(result.fieldErrors, contains(PasswordResetField.email));
+          expect(repository.resetPasswordCallCount, 0);
+        });
+      }
+
+      test('does not reveal whether an account exists', () async {
+        final existing = await AuthService(
+          repository: _FakeAuthRepository(),
+        ).requestPasswordReset(
+          email: 'exists@example.com',
+          redirectTo: 'https://app.example.com/reset-password',
+        );
+        final missing = await AuthService(
+          repository: _FakeAuthRepository(
+            resetPasswordError: const AuthException(
+              'user missing detail',
+              code: 'user_not_found',
+            ),
+          ),
+        ).requestPasswordReset(
+          email: 'missing@example.com',
+          redirectTo: 'https://app.example.com/reset-password',
+        );
+
+        expect(missing.status, existing.status);
+        expect(missing.message, existing.message);
+        expect(missing.message, isNot(contains('user missing detail')));
+      });
+
+      test('classifies reset rate limit, network, and auth errors safely',
+          () async {
+        final rateLimited = await AuthService(
+          repository: _FakeAuthRepository(
+            resetPasswordError: const AuthException(
+              'rate detail',
+              code: 'over_email_send_rate_limit',
+            ),
+          ),
+        ).requestPasswordReset(
+          email: 'takeshi@example.com',
+          redirectTo: 'https://app.example.com/reset-password',
+        );
+        final network = await AuthService(
+          repository: _FakeAuthRepository(
+            resetPasswordError:
+                AuthRetryableFetchException(message: 'network detail'),
+          ),
+        ).requestPasswordReset(
+          email: 'takeshi@example.com',
+          redirectTo: 'https://app.example.com/reset-password',
+        );
+        final auth = await AuthService(
+          repository: _FakeAuthRepository(
+            resetPasswordError: const AuthException(
+              'redirect detail',
+              code: 'bad_redirect',
+            ),
+          ),
+        ).requestPasswordReset(
+          email: 'takeshi@example.com',
+          redirectTo: 'https://app.example.com/reset-password',
+        );
+
+        expect(rateLimited.status, PasswordResetRequestStatus.rateLimited);
+        expect(network.status, PasswordResetRequestStatus.networkError);
+        expect(auth.status, PasswordResetRequestStatus.authError);
+        expect(rateLimited.message, isNot(contains('rate detail')));
+        expect(network.message, isNot(contains('network detail')));
+        expect(auth.message, isNot(contains('redirect detail')));
+      });
+
+      test('updates a valid password', () async {
+        final repository = _FakeAuthRepository();
+
+        final result = await AuthService(repository: repository).updatePassword(
+          password: 'new-password8',
+          confirmPassword: 'new-password8',
+        );
+
+        expect(result.status, PasswordUpdateStatus.updated);
+        expect(repository.updatePasswordCallCount, 1);
+        expect(repository.updatedPassword, 'new-password8');
+      });
+
+      final invalidPasswords = <String, List<String>>{
+        'empty': ['', ''],
+        'short': ['1234567', '1234567'],
+        'mismatch': ['new-password8', 'different8'],
+      };
+      for (final entry in invalidPasswords.entries) {
+        test('rejects ${entry.key} password without an update', () async {
+          final repository = _FakeAuthRepository();
+
+          final result =
+              await AuthService(repository: repository).updatePassword(
+            password: entry.value[0],
+            confirmPassword: entry.value[1],
+          );
+
+          expect(result.status, PasswordUpdateStatus.validationError);
+          expect(repository.updatePasswordCallCount, 0);
+        });
+      }
+
+      test('classifies invalid recovery session and update failures', () async {
+        final session = await AuthService(
+          repository: _FakeAuthRepository(
+            updatePasswordError: AuthSessionMissingException(),
+          ),
+        ).updatePassword(
+          password: 'new-password8',
+          confirmPassword: 'new-password8',
+        );
+        final network = await AuthService(
+          repository: _FakeAuthRepository(
+            updatePasswordError:
+                AuthRetryableFetchException(message: 'network detail'),
+          ),
+        ).updatePassword(
+          password: 'new-password8',
+          confirmPassword: 'new-password8',
+        );
+        final auth = await AuthService(
+          repository: _FakeAuthRepository(
+            updatePasswordError:
+                const AuthException('weak detail', code: 'weak_password'),
+          ),
+        ).updatePassword(
+          password: 'new-password8',
+          confirmPassword: 'new-password8',
+        );
+
+        expect(session.status, PasswordUpdateStatus.sessionInvalid);
+        expect(network.status, PasswordUpdateStatus.networkError);
+        expect(auth.status, PasswordUpdateStatus.authError);
+        expect(network.message, isNot(contains('network detail')));
+        expect(auth.message, isNot(contains('weak detail')));
+      });
+    });
   });
 }
 
@@ -334,6 +505,8 @@ class _FakeAuthRepository implements AuthRepository {
     ),
     this.signInError,
     this.signOutError,
+    this.resetPasswordError,
+    this.updatePasswordError,
   });
 
   final AuthSignUpResponse response;
@@ -341,15 +514,28 @@ class _FakeAuthRepository implements AuthRepository {
   final AuthSignInResponse signInResponse;
   final Object? signInError;
   final Object? signOutError;
+  final Object? resetPasswordError;
+  final Object? updatePasswordError;
   @override
   bool get hasActiveSession => false;
+
+  @override
+  String? get activeUserId => null;
+
+  @override
+  Stream<AuthSessionChange> get authSessionChanges => const Stream.empty();
   int callCount = 0;
   int signInCallCount = 0;
   int signOutCallCount = 0;
+  int resetPasswordCallCount = 0;
+  int updatePasswordCallCount = 0;
   String? displayName;
   String? email;
   String? password;
   String? signInEmail;
+  String? resetPasswordEmail;
+  String? resetPasswordRedirectTo;
+  String? updatedPassword;
 
   @override
   Future<AuthSignUpResponse> signUp({
@@ -382,6 +568,26 @@ class _FakeAuthRepository implements AuthRepository {
   Future<void> signOut() async {
     signOutCallCount++;
     final failure = signOutError;
+    if (failure != null) throw failure;
+  }
+
+  @override
+  Future<void> resetPasswordForEmail({
+    required String email,
+    required String redirectTo,
+  }) async {
+    resetPasswordCallCount++;
+    resetPasswordEmail = email;
+    resetPasswordRedirectTo = redirectTo;
+    final failure = resetPasswordError;
+    if (failure != null) throw failure;
+  }
+
+  @override
+  Future<void> updatePassword({required String password}) async {
+    updatePasswordCallCount++;
+    updatedPassword = password;
+    final failure = updatePasswordError;
     if (failure != null) throw failure;
   }
 }
