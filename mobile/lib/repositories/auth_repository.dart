@@ -4,6 +4,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 abstract class AuthRepository {
   bool get hasActiveSession;
 
+  String? get activeUserId;
+
+  Stream<AuthSessionChange> get authSessionChanges;
+
   Future<AuthSignUpResponse> signUp({
     required String displayName,
     required String email,
@@ -16,6 +20,33 @@ abstract class AuthRepository {
   });
 
   Future<void> signOut();
+
+  Future<void> resetPasswordForEmail({
+    required String email,
+    required String redirectTo,
+  });
+
+  Future<void> updatePassword({required String password});
+}
+
+enum AuthSessionChangeType { passwordRecovery, signedOut, other }
+
+/// Supabase固有のAuthStateを画面・Routerへ漏らさず通知するための値。
+class AuthSessionChange {
+  final AuthSessionChangeType type;
+  final String? userId;
+  final bool hasSession;
+
+  const AuthSessionChange({
+    required this.type,
+    required this.userId,
+    required this.hasSession,
+  });
+
+  bool get isPasswordRecovery =>
+      type == AuthSessionChangeType.passwordRecovery &&
+      hasSession &&
+      userId != null;
 }
 
 /// 登録後のユーザーとセッション発行有無だけを上位層へ公開する。
@@ -49,6 +80,25 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   bool get hasActiveSession => client.auth.currentSession != null;
+
+  @override
+  String? get activeUserId => client.auth.currentSession?.user.id;
+
+  @override
+  Stream<AuthSessionChange> get authSessionChanges =>
+      client.auth.onAuthStateChange.map((state) {
+        final session = state.session;
+        return AuthSessionChange(
+          type: switch (state.event) {
+            AuthChangeEvent.passwordRecovery =>
+              AuthSessionChangeType.passwordRecovery,
+            AuthChangeEvent.signedOut => AuthSessionChangeType.signedOut,
+            _ => AuthSessionChangeType.other,
+          },
+          userId: session?.user.id,
+          hasSession: session != null,
+        );
+      });
 
   @override
   Future<AuthSignUpResponse> signUp({
@@ -123,6 +173,23 @@ class SupabaseAuthRepository implements AuthRepository {
   Future<void> signOut() {
     // gotrue 2.25.0の既定値を明示し、この端末のセッションだけを破棄する。
     return client.auth.signOut(scope: SignOutScope.local);
+  }
+
+  @override
+  Future<void> resetPasswordForEmail({
+    required String email,
+    required String redirectTo,
+  }) {
+    return client.auth.resetPasswordForEmail(
+      email,
+      redirectTo: redirectTo,
+    );
+  }
+
+  @override
+  Future<void> updatePassword({required String password}) async {
+    // 復旧リンクで作成されたセッションを使い、Authのユーザー情報だけを更新する。
+    await client.auth.updateUser(UserAttributes(password: password));
   }
 
   Future<void> _discardRejectedSession() async {

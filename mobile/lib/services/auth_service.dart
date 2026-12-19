@@ -45,6 +45,57 @@ class AuthenticationResult {
 
 enum LogoutStatus { signedOut, authError, networkError, unknownError }
 
+enum PasswordResetRequestStatus {
+  accepted,
+  validationError,
+  rateLimited,
+  authError,
+  networkError,
+  unknownError,
+}
+
+enum PasswordUpdateStatus {
+  updated,
+  validationError,
+  rateLimited,
+  sessionInvalid,
+  authError,
+  networkError,
+  unknownError,
+}
+
+enum PasswordResetField { email, password, confirmPassword }
+
+/// 再設定メールの送信結果。アカウントの存在有無は結果から判別できない。
+class PasswordResetRequestResult {
+  final PasswordResetRequestStatus status;
+  final String message;
+  final Map<PasswordResetField, String> fieldErrors;
+
+  const PasswordResetRequestResult({
+    required this.status,
+    required this.message,
+    this.fieldErrors = const {},
+  });
+
+  bool get isSuccess => status == PasswordResetRequestStatus.accepted;
+}
+
+/// 復旧セッションを使ったパスワード更新結果をUIへ渡す値。
+class PasswordUpdateResult {
+  final PasswordUpdateStatus status;
+  final String message;
+  final Map<PasswordResetField, String> fieldErrors;
+
+  const PasswordUpdateResult({
+    required this.status,
+    required this.message,
+    this.fieldErrors = const {},
+  });
+
+  bool get isSuccess => status == PasswordUpdateStatus.updated;
+}
+
 /// ログアウト結果を画面遷移とエラー表示へ安全に渡すための値。
 class LogoutResult {
   final LogoutStatus status;
@@ -83,6 +134,130 @@ class AuthService {
 
   /// ログアウト通信の成否とは別に、端末上の認証状態を確認する。
   bool get hasActiveSession => _repository.hasActiveSession;
+
+  /// 復旧イベントを受けたユーザーと現在のセッションが一致するか確認する。
+  String? get activeUserId => _repository.activeUserId;
+
+  /// Routerが復旧リンクの認証完了を判定できるよう、SDK非依存のイベントを公開する。
+  Stream<AuthSessionChange> get authSessionChanges =>
+      _repository.authSessionChanges;
+
+  Future<PasswordResetRequestResult> requestPasswordReset({
+    required String email,
+    required String redirectTo,
+  }) async {
+    final normalizedEmail = email.trim();
+    final emailError = _validateEmail(normalizedEmail);
+    if (emailError != null) {
+      return PasswordResetRequestResult(
+        status: PasswordResetRequestStatus.validationError,
+        message: _passwordResetInputInvalid,
+        fieldErrors: {PasswordResetField.email: emailError},
+      );
+    }
+
+    try {
+      await _repository.resetPasswordForEmail(
+        email: normalizedEmail,
+        redirectTo: redirectTo,
+      );
+      return const PasswordResetRequestResult(
+        status: PasswordResetRequestStatus.accepted,
+        message: _passwordResetRequestAccepted,
+      );
+    } on AuthRetryableFetchException {
+      return const PasswordResetRequestResult(
+        status: PasswordResetRequestStatus.networkError,
+        message: _passwordResetNetworkError,
+      );
+    } on AuthException catch (error) {
+      if (_isRateLimitError(error.code)) {
+        return const PasswordResetRequestResult(
+          status: PasswordResetRequestStatus.rateLimited,
+          message: _passwordResetRateLimited,
+        );
+      }
+      if (_isAccountExistenceError(error.code)) {
+        // 登録有無にかかわらず同じ成功応答にし、第三者による照合を防ぐ。
+        return const PasswordResetRequestResult(
+          status: PasswordResetRequestStatus.accepted,
+          message: _passwordResetRequestAccepted,
+        );
+      }
+      return const PasswordResetRequestResult(
+        status: PasswordResetRequestStatus.authError,
+        message: _passwordResetRequestFailed,
+      );
+    } catch (_) {
+      return const PasswordResetRequestResult(
+        status: PasswordResetRequestStatus.unknownError,
+        message: _passwordResetUnexpectedError,
+      );
+    }
+  }
+
+  Future<PasswordUpdateResult> updatePassword({
+    required String password,
+    required String confirmPassword,
+  }) async {
+    final fieldErrors = <PasswordResetField, String>{};
+    if (password.isEmpty) {
+      fieldErrors[PasswordResetField.password] = _passwordRequired;
+    } else if (password.length < minimumPasswordLength) {
+      fieldErrors[PasswordResetField.password] =
+          AppStrings.accountPasswordTooShort;
+    }
+    if (confirmPassword.isEmpty) {
+      fieldErrors[PasswordResetField.confirmPassword] =
+          _confirmPasswordRequired;
+    } else if (password != confirmPassword) {
+      fieldErrors[PasswordResetField.confirmPassword] =
+          AppStrings.accountPasswordMismatch;
+    }
+    if (fieldErrors.isNotEmpty) {
+      return PasswordUpdateResult(
+        status: PasswordUpdateStatus.validationError,
+        message: _passwordResetInputInvalid,
+        fieldErrors: fieldErrors,
+      );
+    }
+
+    try {
+      await _repository.updatePassword(password: password);
+      return const PasswordUpdateResult(
+        status: PasswordUpdateStatus.updated,
+        message: _passwordUpdateCompleted,
+      );
+    } on AuthRetryableFetchException {
+      return const PasswordUpdateResult(
+        status: PasswordUpdateStatus.networkError,
+        message: _passwordResetNetworkError,
+      );
+    } on AuthException catch (error) {
+      if (_isRateLimitError(error.code)) {
+        return const PasswordUpdateResult(
+          status: PasswordUpdateStatus.rateLimited,
+          message: _passwordResetRateLimited,
+        );
+      }
+      if (error is AuthSessionMissingException ||
+          const {'session_missing', 'otp_expired'}.contains(error.code)) {
+        return const PasswordUpdateResult(
+          status: PasswordUpdateStatus.sessionInvalid,
+          message: _passwordResetSessionInvalid,
+        );
+      }
+      return const PasswordUpdateResult(
+        status: PasswordUpdateStatus.authError,
+        message: _passwordUpdateFailed,
+      );
+    } catch (_) {
+      return const PasswordUpdateResult(
+        status: PasswordUpdateStatus.unknownError,
+        message: _passwordResetUnexpectedError,
+      );
+    }
+  }
 
   Future<AccountRegistrationResult> signUp({
     required String displayName,
@@ -256,6 +431,38 @@ class AuthService {
     }
     return errors;
   }
+
+  String? _validateEmail(String email) {
+    if (email.isEmpty) return AppStrings.accountEmailRequired;
+    if (!_emailPattern.hasMatch(email)) return AppStrings.accountEmailInvalid;
+    return null;
+  }
+
+  static bool _isRateLimitError(String? code) => const {
+        'over_request_rate_limit',
+        'over_email_send_rate_limit',
+      }.contains(code);
+
+  static bool _isAccountExistenceError(String? code) => const {
+        'user_not_found',
+        'email_not_found',
+      }.contains(code);
+
+  static const _passwordResetInputInvalid = '入力内容を確認してください';
+  static const _passwordResetRequestAccepted =
+      '入力したメールアドレスが登録されている場合、パスワード再設定メールを送信しました。';
+  static const _passwordResetRequestFailed =
+      '再設定メールを送信できませんでした。しばらくしてからもう一度お試しください';
+  static const _passwordResetNetworkError = '通信に失敗しました。通信環境を確認してもう一度お試しください';
+  static const _passwordResetRateLimited =
+      '短時間に送信が繰り返されました。しばらく待ってからもう一度お試しください';
+  static const _passwordResetUnexpectedError = 'パスワード再設定中に予期しないエラーが発生しました';
+  static const _passwordResetSessionInvalid =
+      '再設定リンクが無効または期限切れです。もう一度メールを送信してください';
+  static const _passwordRequired = '新しいパスワードを入力してください';
+  static const _confirmPasswordRequired = '確認用パスワードを入力してください';
+  static const _passwordUpdateCompleted = 'パスワードを変更しました';
+  static const _passwordUpdateFailed = 'パスワードを変更できませんでした。入力内容を確認してください';
 
   static final RegExp _emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 }
