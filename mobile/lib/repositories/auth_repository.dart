@@ -1,10 +1,20 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../constants/supabase_constants.dart';
+import 'recovery_session_storage.dart';
+
 /// Supabase Authへの通信を担当するRepository。
 abstract class AuthRepository {
   bool get hasActiveSession;
 
   String? get activeUserId;
+
+  String? get activeSessionId;
+
+  Future<bool> hasPendingPasswordRecovery();
+
+  Future<bool> endPasswordRecovery(
+      {required String userId, required String sessionId});
 
   Stream<AuthSessionChange> get authSessionChanges;
 
@@ -36,11 +46,15 @@ class AuthSessionChange {
   final AuthSessionChangeType type;
   final String? userId;
   final bool hasSession;
+  final String? sessionId;
+  final bool isPersistedRecovery;
 
   const AuthSessionChange({
     required this.type,
     required this.userId,
     required this.hasSession,
+    this.sessionId,
+    this.isPersistedRecovery = false,
   });
 
   bool get isPasswordRecovery =>
@@ -73,8 +87,16 @@ class AuthSignInResponse {
 
 class SupabaseAuthRepository implements AuthRepository {
   final SupabaseClient? _client;
+  final RecoverySessionStore recoveryStore;
+  final RecoveryAwareLocalStorage? sessionStorage;
 
-  SupabaseAuthRepository({SupabaseClient? client}) : _client = client;
+  SupabaseAuthRepository(
+      {SupabaseClient? client,
+      RecoverySessionStore? recoveryStore,
+      this.sessionStorage})
+      : _client = client,
+        recoveryStore = recoveryStore ??
+            RecoverySessionStore(namespace: SupabaseConstants.apiUrl);
 
   SupabaseClient get client => _client ?? Supabase.instance.client;
 
@@ -85,18 +107,61 @@ class SupabaseAuthRepository implements AuthRepository {
   String? get activeUserId => client.auth.currentSession?.user.id;
 
   @override
+  String? get activeSessionId => authSessionId(client.auth.currentSession);
+
+  @override
+  Future<bool> hasPendingPasswordRecovery() =>
+      recoveryStore.contains(client.auth.currentSession);
+
+  @override
+  Future<bool> endPasswordRecovery(
+      {required String userId, required String sessionId}) async {
+    bool matches() => activeUserId == userId && activeSessionId == sessionId;
+    final storage = sessionStorage;
+    if (storage == null) return false;
+    try {
+      // 別セッションに切り替わっていたらSDKのsignOutを呼ばない。
+      if (matches()) await signOut();
+    } catch (_) {
+      // SDKは保存先の削除失敗を伝えないため、下で別途確認する。
+    }
+    try {
+      final removed =
+          await storage.removeSession(userId: userId, sessionId: sessionId);
+      return removed && !matches();
+    } catch (_) {
+      // メモリから消えていても、保存先の削除失敗は再試行が必要。
+      return false;
+    }
+  }
+
+  @override
   Stream<AuthSessionChange> get authSessionChanges =>
-      client.auth.onAuthStateChange.map((state) {
+      client.auth.onAuthStateChange.asyncMap((state) async {
         final session = state.session;
+        final isRecovery = state.event == AuthChangeEvent.passwordRecovery;
+        var verified = isRecovery;
+        if (isRecovery && session != null) {
+          try {
+            await recoveryStore.mark(session);
+          } catch (_) {
+            // 保存失敗を通常の通信エラーとして扱わず、更新不可の復旧状態を通知する。
+            verified = false;
+          }
+        }
         return AuthSessionChange(
           type: switch (state.event) {
-            AuthChangeEvent.passwordRecovery =>
-              AuthSessionChangeType.passwordRecovery,
+            AuthChangeEvent.passwordRecovery => verified
+                ? AuthSessionChangeType.passwordRecovery
+                : AuthSessionChangeType.other,
             AuthChangeEvent.signedOut => AuthSessionChangeType.signedOut,
             _ => AuthSessionChangeType.other,
           },
           userId: session?.user.id,
           hasSession: session != null,
+          sessionId: authSessionId(session),
+          isPersistedRecovery: session != null &&
+              (isRecovery || await recoveryStore.contains(session)),
         );
       });
 

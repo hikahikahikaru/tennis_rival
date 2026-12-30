@@ -10,6 +10,7 @@ import 'constants/app_theme.dart';
 import 'constants/supabase_constants.dart';
 import 'navigation/browser_history.dart';
 import 'repositories/auth_repository.dart';
+import 'repositories/recovery_session_storage.dart';
 import 'screens/forgot_password_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
@@ -30,12 +31,36 @@ Future<void> main() async {
     ),
     isWeb: kIsWeb,
   );
+  await _startApplication(initialRouteUri);
+}
+
+// 再試行でも復旧判定を含む通常の起動手順を同じ順序で実行する。
+Future<void> _startApplication(Uri initialRouteUri) async {
   var authInitializationFailed = false;
+  final recoveryStore =
+      RecoverySessionStore(namespace: SupabaseConstants.apiUrl);
+  final storage = RecoveryAwareLocalStorage(
+    delegate: SharedPreferencesLocalStorage(
+      persistSessionKey:
+          'sb-${Uri.parse(SupabaseConstants.apiUrl).host.split('.').first}-auth-token',
+    ),
+    recoveryStore: recoveryStore,
+    authStates: () => Supabase.instance.client.auth.onAuthStateChange,
+  );
+  Future<void> retry() async {
+    // 初期化途中のSDKを再利用せず、購読を解放してから再実行する。
+    await disposeFailedAuthStartup(storage);
+    await _startApplication(initialRouteUri);
+  }
+
   try {
     // PKCE復旧URLの解析もこの初期化中に行われる。
     await Supabase.initialize(
       url: SupabaseConstants.apiUrl,
       anonKey: SupabaseConstants.anonKey,
+      authOptions: FlutterAuthClientOptions(
+        localStorage: storage,
+      ),
     );
   } catch (_) {
     // 部分初期化されたclientを使わず、専用画面で安全に停止する。
@@ -50,6 +75,7 @@ Future<void> main() async {
     runApp(
       AuthStartupErrorApp(
         isPasswordRecoveryError: isPasswordRecoveryRequest || hasRecoveryError,
+        onRetry: retry,
       ),
     );
     return;
@@ -61,57 +87,206 @@ Future<void> main() async {
   );
   final isResetPasswordReload =
       initialRoutePath == '/reset-password' || hasRecoveryError;
-  final isPasswordRecovery = !hasRecoveryError &&
-      initialAuthState?.event == AuthChangeEvent.passwordRecovery &&
-      initialAuthState?.session != null;
-  final currentSession = Supabase.instance.client.auth.currentSession;
-  final isEmailConfirmed = currentSession?.user.emailConfirmedAt != null;
-  final currentUserId =
-      isEmailConfirmed && !isPasswordRecovery && !isResetPasswordReload
-          ? currentSession!.user.id
-          : null;
-  if (currentSession != null && !isEmailConfirmed && !isPasswordRecovery) {
-    try {
-      // 復元された未確認セッションを破棄し、起動時もログイン画面から開始する。
-      await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
-    } catch (_) {
-      // 破棄通信に失敗してもホームへは進めず、安全側の未ログイン表示を維持する。
+  Session? currentSession() => Supabase.instance.client.auth.currentSession;
+  Future<AuthStartupSnapshot> resolve(AuthState? state) => resolveAuthStartup(
+        currentSession: currentSession,
+        initialAuthState: state,
+        isRecoveryRoute: isResetPasswordReload,
+        hasRecoveryError: hasRecoveryError,
+        markRecovery: recoveryStore.mark,
+        hasPendingRecovery: recoveryStore.contains,
+      );
+  late AuthStartupSnapshot snapshot;
+  try {
+    snapshot = await resolve(initialAuthState);
+    if (snapshot.isCurrent(currentSession()) &&
+        snapshot.session != null &&
+        snapshot.session!.user.emailConfirmedAt == null &&
+        !snapshot.recoveryVerified) {
+      try {
+        // 判定したセッションと一致する場合だけ、未確認セッションを破棄する。
+        await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {
+        // 通信に失敗しても、再判定で未確認ユーザーをホームへ進めない。
+      }
+      snapshot = await resolve(null);
     }
+  } catch (_) {
+    runApp(AuthStartupErrorApp(
+      isPasswordRecoveryError: isResetPasswordReload,
+      onRetry: retry,
+    ));
+    return;
   }
-  if (currentUserId != null) {
-    // 未認証時にはRLSで失敗するユーザー依存通信を開始しない。
-    _preloadAuthenticatedData(currentUserId);
+  final authService = AuthService(
+      repository: SupabaseAuthRepository(
+          recoveryStore: recoveryStore, sessionStorage: storage));
+  // ここから画面生成までawaitを挟まず、プリロードにも同じ判定を使う。
+  if (!snapshot.preloadIfCurrent(currentSession, _preloadAuthenticatedData)) {
+    runApp(AuthStartupErrorApp(
+      isPasswordRecoveryError: isResetPasswordReload,
+      onRetry: retry,
+    ));
+    return;
   }
 
-  if (isResetPasswordReload) {
+  if (snapshot.blockRestoredSession) {
     // SDKがPKCEパラメータを処理し終えた後にのみ、復旧URLを正規化する。
     replaceBrowserAuthRoute('/reset-password');
   }
 
   runApp(
     MyApp(
-      initialUserId: currentUserId,
-      initialRecoveryUserId:
-          isPasswordRecovery ? initialAuthState!.session!.user.id : null,
+      authService: authService,
+      initialUserId: snapshot.userId,
+      initialRecoveryUserId: snapshot.recoveryUserId,
+      initialRecoverySessionId: snapshot.recoverySessionId,
+      initialRecoveryVerified: snapshot.recoveryVerified,
       initialRoutePath:
-          isResetPasswordReload ? '/reset-password' : initialRoutePath,
+          snapshot.blockRestoredSession ? '/reset-password' : initialRoutePath,
     ),
   );
 }
 
+/// 起動判定は同じセッションの識別子・復旧確認結果をまとめて扱う。
+@visibleForTesting
+class AuthStartupSnapshot {
+  final Session? session;
+  final bool recoveryVerified;
+  final bool pendingRecovery;
+  final bool blockRestoredSession;
+  final bool consistent;
+
+  const AuthStartupSnapshot({
+    required this.session,
+    required this.recoveryVerified,
+    required this.pendingRecovery,
+    required this.blockRestoredSession,
+    this.consistent = true,
+  });
+
+  bool isCurrent(Session? current) =>
+      consistent && sameAuthSession(session, current);
+  String? get userId => consistent &&
+          !blockRestoredSession &&
+          session?.user.emailConfirmedAt != null
+      ? session!.user.id
+      : null;
+  String? get recoveryUserId =>
+      consistent && pendingRecovery ? session?.user.id : null;
+  String? get recoverySessionId =>
+      recoveryUserId == null ? null : authSessionId(session);
+
+  bool preloadIfCurrent(
+      Session? Function() current, void Function(String) preload) {
+    if (!isCurrent(current())) return false;
+    final id = userId;
+    if (id != null) preload(id);
+    return true;
+  }
+}
+
+@visibleForTesting
+Future<AuthStartupSnapshot> resolveAuthStartup({
+  required Session? Function() currentSession,
+  required AuthState? initialAuthState,
+  required bool isRecoveryRoute,
+  required bool hasRecoveryError,
+  required Future<void> Function(Session) markRecovery,
+  required Future<bool> Function(Session?) hasPendingRecovery,
+}) async {
+  final session = currentSession();
+  AuthStartupSnapshot invalid() => AuthStartupSnapshot(
+        session: session,
+        recoveryVerified: false,
+        pendingRecovery: false,
+        blockRestoredSession: true,
+        consistent: false,
+      );
+  final verified = !hasRecoveryError &&
+      session != null &&
+      initialAuthState?.event == AuthChangeEvent.passwordRecovery &&
+      sameAuthSession(session, initialAuthState?.session);
+  if (verified) {
+    await markRecovery(session);
+    if (!sameAuthSession(session, currentSession())) return invalid();
+  }
+  final pending = await hasPendingRecovery(session);
+  if (!sameAuthSession(session, currentSession())) return invalid();
+  return AuthStartupSnapshot(
+    session: session,
+    recoveryVerified: verified,
+    pendingRecovery: pending || verified,
+    blockRestoredSession:
+        isRecoveryRoute || hasRecoveryError || pending || verified,
+  );
+}
+
+@visibleForTesting
+Future<void> disposeFailedAuthStartup(RecoveryAwareLocalStorage storage) async {
+  await storage.dispose();
+  Supabase? instance;
+  try {
+    instance = Supabase.instance;
+  } on AssertionError {
+    // client生成前の失敗ではSDKの破棄対象がまだ存在しない。
+    return;
+  }
+  if (instance.isInitialized) {
+    // 破棄に失敗した場合は例外を伝え、部分初期化を成功扱いしない。
+    await instance.dispose();
+  }
+}
+
+/// 起動URLが変わっても、保存済みの復旧セッションからホームを開始しない。
+@visibleForTesting
+Future<bool> shouldBlockRestoredSession(
+  AuthService service, {
+  required bool isRecoveryRoute,
+  required bool isFreshRecovery,
+}) async =>
+    isRecoveryRoute ||
+    isFreshRecovery ||
+    await service.hasPendingPasswordRecovery();
+
 /// Supabaseを利用できない起動失敗時にも表示できる画面。
 @visibleForTesting
-class AuthStartupErrorApp extends StatelessWidget {
+class AuthStartupErrorApp extends StatefulWidget {
   final bool isPasswordRecoveryError;
+  final Future<void> Function()? onRetry;
+  final bool isWeb;
+  final VoidCallback reloadBrowser;
 
   const AuthStartupErrorApp({
     super.key,
     required this.isPasswordRecoveryError,
+    this.onRetry,
+    this.isWeb = kIsWeb,
+    this.reloadBrowser = reloadBrowserLocation,
   });
 
-  void _retryPasswordReset() {
-    replaceBrowserAuthRoute('/forgot-password');
-    reloadBrowserLocation();
+  @override
+  State<AuthStartupErrorApp> createState() => _AuthStartupErrorAppState();
+}
+
+class _AuthStartupErrorAppState extends State<AuthStartupErrorApp> {
+  bool _isRetrying = false;
+
+  Future<void> _retry({bool requestAgain = false}) async {
+    if (_isRetrying) return;
+    if (widget.isWeb) {
+      if (requestAgain) replaceBrowserAuthRoute('/forgot-password');
+      widget.reloadBrowser();
+      return;
+    }
+    setState(() => _isRetrying = true);
+    try {
+      await widget.onRetry?.call();
+    } catch (_) {
+      // 初期化・破棄の詳細は表示せず、失敗画面から再試行を可能にする。
+    } finally {
+      if (mounted) setState(() => _isRetrying = false);
+    }
   }
 
   @override
@@ -119,7 +294,7 @@ class AuthStartupErrorApp extends StatelessWidget {
     return MaterialApp(
       title: 'Tennis Rival',
       theme: AppTheme.lightTheme,
-      home: isPasswordRecoveryError
+      home: widget.isPasswordRecoveryError
           ? ResetPasswordScreen(
               isRecoverySessionValid: false,
               onSubmit: ({
@@ -130,21 +305,23 @@ class AuthStartupErrorApp extends StatelessWidget {
                 status: PasswordUpdateStatus.sessionInvalid,
                 message: AppStrings.resetPasswordInvalidLink,
               ),
-              onRequestAgainPressed: () async => _retryPasswordReset(),
+              onRequestAgainPressed: () => _retry(requestAgain: true),
             )
           : Scaffold(
               appBar: AppBar(title: const Text(AppStrings.appName)),
-              body: const Center(
+              body: Center(
                 child: Padding(
-                  padding: EdgeInsets.all(AppSizes.screenPadding),
+                  padding: const EdgeInsets.all(AppSizes.screenPadding),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(AppStrings.authStartupFailed),
-                      SizedBox(height: AppSizes.spacingMedium),
+                      const Text(AppStrings.authStartupFailed),
+                      const SizedBox(height: AppSizes.spacingMedium),
                       ElevatedButton(
-                        onPressed: reloadBrowserLocation,
-                        child: Text(AppStrings.retry),
+                        onPressed: _isRetrying ? null : () => _retry(),
+                        child: _isRetrying
+                            ? const CircularProgressIndicator()
+                            : const Text(AppStrings.retry),
                       ),
                     ],
                   ),
@@ -167,7 +344,12 @@ Uri resolveInitialRouteUri({
     '/forgot-password',
     '/reset-password',
   };
-  // WebではPKCEのredirect_toがブラウザパスに残るため、hash由来の初期ルートより優先する。
+  // 復旧リンクだけはPKCEパラメータを含む外側のパスを優先する。
+  if (isWeb && browserUri.path == '/reset-password') return browserUri;
+  if (isWeb && browserUri.fragment.startsWith('/')) {
+    return Uri.parse(browserUri.fragment);
+  }
+  // hashがない直接アクセスは従来どおり外側の認証パスを利用する。
   if (isWeb && browserPathRoutes.contains(browserUri.path)) {
     return browserUri;
   }
@@ -258,6 +440,8 @@ class MyApp extends StatefulWidget {
   final AuthService? authService;
   final String? initialUserId;
   final String? initialRecoveryUserId;
+  final String? initialRecoverySessionId;
+  final bool initialRecoveryVerified;
   final String? initialRoutePath;
   final void Function(String userId)? onAuthenticated;
   final Widget Function(
@@ -272,6 +456,8 @@ class MyApp extends StatefulWidget {
     this.authService,
     this.initialUserId,
     this.initialRecoveryUserId,
+    this.initialRecoverySessionId,
+    this.initialRecoveryVerified = false,
     this.initialRoutePath,
     this.onAuthenticated,
     this.homeBuilder,
@@ -301,10 +487,18 @@ class _MyAppState extends State<MyApp> {
           WidgetsBinding.instance.platformDispatcher.defaultRouteName,
         ).path;
     final isResetPasswordReload = initialRoutePath == '/reset-password';
-    _currentUserId = isResetPasswordReload ? null : widget.initialUserId;
+    _currentUserId =
+        isResetPasswordReload || widget.initialRecoveryUserId != null
+            ? null
+            : widget.initialUserId;
     _routerDelegate = _AppRouterDelegate(
       initialUserId: _currentUserId,
       initialRecoveryUserId: widget.initialRecoveryUserId,
+      initialRecoverySessionId: widget.initialRecoverySessionId ??
+          (widget.initialRecoveryUserId != null
+              ? _authService.activeSessionId
+              : null),
+      initialRecoveryVerified: widget.initialRecoveryVerified,
       initialResetPasswordOpen: isResetPasswordReload,
       loginBuilder: _buildLoginScreen,
       signUpBuilder: _buildSignUpScreen,
@@ -362,12 +556,27 @@ class _MyAppState extends State<MyApp> {
         _currentUserId = null;
         _authenticatedUserId = null;
       });
-      _routerDelegate.activatePasswordRecovery(userId);
+      _routerDelegate.activatePasswordRecovery(userId, change.sessionId,
+          verified: change.sessionId != null &&
+              change.sessionId == _authService.activeSessionId &&
+              userId == _authService.activeUserId);
+      return;
+    }
+    if (change.isPersistedRecovery &&
+        !_routerDelegate.matchesRecoverySession(
+            change.userId, change.sessionId)) {
+      setState(() {
+        _currentUserId = null;
+        _authenticatedUserId = null;
+      });
+      _routerDelegate.activatePasswordRecovery(change.userId!, change.sessionId,
+          verified: false);
       return;
     }
     if (_routerDelegate.hasPasswordRecovery &&
         (!change.hasSession ||
-            !_routerDelegate.matchesRecoveryUser(change.userId))) {
+            !_routerDelegate.matchesRecoverySession(
+                change.userId, change.sessionId))) {
       // signedOutや別ユーザーへの切替を検知した時点で更新権限を失効させる。
       _routerDelegate.invalidatePasswordRecovery();
     }
@@ -385,6 +594,12 @@ class _MyAppState extends State<MyApp> {
   }) async {
     final result = await _authService.signIn(email: email, password: password);
     if (result.isSuccess) {
+      if (_routerDelegate.hasPasswordRecovery ||
+          await _authService.hasPendingPasswordRecovery()) {
+        // 別タブの復旧開始と競合しても、通常ログインの完了通知を出さない。
+        return const LoginSubmissionResult(
+            LoginSubmissionStatus.unexpectedError);
+      }
       _authenticatedUserId = result.userId;
       return const LoginSubmissionResult(LoginSubmissionStatus.completed);
     }
@@ -454,8 +669,11 @@ class _MyAppState extends State<MyApp> {
     required String password,
     required String confirmPassword,
   }) async {
+    final recoveryUserId = _routerDelegate.recoveryUserId;
+    final recoverySessionId = _routerDelegate.recoverySessionId;
     if (!_routerDelegate.isRecoverySessionValid ||
-        !_routerDelegate.matchesRecoveryUser(_authService.activeUserId)) {
+        !_routerDelegate.matchesRecoverySession(
+            _authService.activeUserId, _authService.activeSessionId)) {
       _routerDelegate.invalidatePasswordRecovery();
       return const PasswordUpdateResult(
         status: PasswordUpdateStatus.sessionInvalid,
@@ -466,6 +684,16 @@ class _MyAppState extends State<MyApp> {
       password: password,
       confirmPassword: confirmPassword,
     );
+    if (!mounted ||
+        !_routerDelegate.matchesRecoverySession(
+            recoveryUserId, recoverySessionId) ||
+        !_routerDelegate.matchesRecoverySession(
+            _authService.activeUserId, _authService.activeSessionId)) {
+      // 通信中に別の復旧や通常ログインへ切り替わった場合、そのセッションには触れない。
+      return const PasswordUpdateResult(
+          status: PasswordUpdateStatus.sessionInvalid,
+          message: AppStrings.resetPasswordInvalidLink);
+    }
     if (!result.isSuccess) {
       if (result.status == PasswordUpdateStatus.sessionInvalid) {
         _routerDelegate.invalidatePasswordRecovery();
@@ -474,24 +702,51 @@ class _MyAppState extends State<MyApp> {
     }
 
     // 更新後の復旧セッションを端末から破棄できた場合だけ完了として扱う。
-    await _authService.signOut();
-    if (_authService.hasActiveSession) {
+    if (!await _endPasswordRecovery()) {
       return const PasswordUpdateResult(
         status: PasswordUpdateStatus.authError,
         message: AppStrings.resetPasswordFailed,
       );
     }
+    if (!mounted ||
+        !_routerDelegate.matchesRecoverySession(
+            recoveryUserId, recoverySessionId)) {
+      return const PasswordUpdateResult(
+          status: PasswordUpdateStatus.sessionInvalid,
+          message: AppStrings.resetPasswordInvalidLink);
+    }
     return result;
   }
 
   Future<void> _requestPasswordResetAgain() async {
+    final userId = _routerDelegate.recoveryUserId;
+    final sessionId = _routerDelegate.recoverySessionId;
     // 再申請画面へ移る前に、復旧用セッションを端末から確実に破棄する。
-    await _authService.signOut();
-    if (_authService.hasActiveSession) {
+    final ended = await _endPasswordRecovery();
+    if (!mounted ||
+        userId != _routerDelegate.recoveryUserId ||
+        sessionId != _routerDelegate.recoverySessionId) {
+      return;
+    }
+    if (!ended) {
       _routerDelegate.invalidatePasswordRecovery();
       return;
     }
     _routerDelegate.openForgotPasswordFromReset();
+  }
+
+  Future<bool> _endPasswordRecovery() async {
+    final userId = _routerDelegate.recoveryUserId;
+    final sessionId = _routerDelegate.recoverySessionId;
+    if (userId == null) return true;
+    // 識別不能なセッションは破棄対象を推測せず、離脱を許可しない。
+    if (sessionId == null) return !_authService.hasActiveSession;
+    try {
+      return await _authService.endPasswordRecovery(
+          userId: userId, sessionId: sessionId);
+    } catch (_) {
+      return false;
+    }
   }
 
   void _normalizeBrowserAuthRoute(String routePath) {
@@ -505,7 +760,7 @@ class _MyAppState extends State<MyApp> {
 
   void _completeSignIn() {
     final userId = _authenticatedUserId;
-    if (userId == null) return;
+    if (userId == null || _routerDelegate.hasPasswordRecovery) return;
     setState(() {
       _currentUserId = userId;
       _loginNotice = null;
@@ -583,6 +838,7 @@ class _MyAppState extends State<MyApp> {
   Widget _buildResetPasswordScreen(BuildContext context) {
     return ResetPasswordScreen(
       isRecoverySessionValid: _routerDelegate.isRecoverySessionValid,
+      hasPendingRecoverySession: _routerDelegate.hasPasswordRecovery,
       onSubmit: _updateRecoveredPassword,
       onSubmissionStateChanged: _routerDelegate.setResetPasswordSubmitting,
       onPasswordUpdated: () {
@@ -722,6 +978,8 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
   _AppRouterDelegate({
     required String? initialUserId,
     required String? initialRecoveryUserId,
+    required String? initialRecoverySessionId,
+    required bool initialRecoveryVerified,
     required bool initialResetPasswordOpen,
     required this.loginBuilder,
     required this.signUpBuilder,
@@ -734,7 +992,9 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
             : null,
         _isResetPasswordOpen =
             initialRecoveryUserId != null || initialResetPasswordOpen,
-        _recoveryUserId = initialRecoveryUserId;
+        _recoveryUserId = initialRecoveryUserId,
+        _recoverySessionId = initialRecoverySessionId,
+        _recoveryVerified = initialRecoveryVerified;
 
   final WidgetBuilder loginBuilder;
   final WidgetBuilder signUpBuilder;
@@ -754,15 +1014,27 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
   var _isResetPasswordOpen = false;
   var _isResetPasswordSubmitting = false;
   String? _recoveryUserId;
+  String? _recoverySessionId;
+  bool _recoveryVerified;
 
-  bool get isRecoverySessionValid => _recoveryUserId != null;
+  bool get isRecoverySessionValid =>
+      _recoveryVerified &&
+      _recoveryUserId != null &&
+      _recoverySessionId != null;
 
   bool get hasPasswordRecovery => _recoveryUserId != null;
 
   bool get isResetPasswordOpen => _isResetPasswordOpen;
 
-  bool matchesRecoveryUser(String? userId) =>
-      _recoveryUserId != null && _recoveryUserId == userId;
+  String? get recoveryUserId => _recoveryUserId;
+
+  String? get recoverySessionId => _recoverySessionId;
+
+  bool matchesRecoverySession(String? userId, String? sessionId) =>
+      _recoveryUserId != null &&
+      _recoveryUserId == userId &&
+      _recoverySessionId != null &&
+      _recoverySessionId == sessionId;
 
   @override
   _AppRoutePath get currentConfiguration {
@@ -820,17 +1092,21 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
     _isResetPasswordSubmitting = isSubmitting;
   }
 
-  void activatePasswordRecovery(String userId) {
+  void activatePasswordRecovery(String userId, String? sessionId,
+      {required bool verified}) {
     _userId = null;
     _isSignUpOpen = false;
     _isForgotPasswordOpen = false;
     _isResetPasswordOpen = true;
     _recoveryUserId = userId;
+    _recoverySessionId = sessionId;
+    _recoveryVerified = verified;
     notifyListeners();
   }
 
   void invalidatePasswordRecovery({bool showResetScreen = false}) {
-    _recoveryUserId = null;
+    // 更新権限を失っても、セッション破棄の確認が済むまで離脱ロックは保持する。
+    _recoveryVerified = false;
     if (showResetScreen) {
       _userId = null;
       _isSignUpOpen = false;
@@ -842,6 +1118,8 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
 
   void completePasswordRecovery() {
     _recoveryUserId = null;
+    _recoverySessionId = null;
+    _recoveryVerified = false;
     _isResetPasswordOpen = false;
     _isResetPasswordSubmitting = false;
     notifyListeners();
@@ -851,6 +1129,8 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
   void openForgotPasswordFromReset() {
     // 再申請コールバック自身が離脱ロックを保持したまま、安全な遷移だけを実行する。
     _recoveryUserId = null;
+    _recoverySessionId = null;
+    _recoveryVerified = false;
     _isResetPasswordOpen = false;
     _isForgotPasswordOpen = true;
     notifyListeners();
@@ -866,6 +1146,8 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
     _isResetPasswordOpen = false;
     _isResetPasswordSubmitting = false;
     _recoveryUserId = null;
+    _recoverySessionId = null;
+    _recoveryVerified = false;
     notifyListeners();
   }
 
@@ -980,6 +1262,7 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
           MaterialPage<void>(
             key: const ValueKey('reset-password'),
             name: '/reset-password',
+            canPop: !hasPasswordRecovery && !_isResetPasswordSubmitting,
             child: Builder(builder: resetPasswordBuilder),
           ),
       ],
@@ -994,7 +1277,8 @@ class _AppRouterDelegate extends RouterDelegate<_AppRoutePath>
           return;
         }
         if (page.name == '/reset-password' && _isResetPasswordOpen) {
-          if (_isResetPasswordSubmitting) return;
+          // ページ削除通知だけを復旧完了の根拠にしない。
+          if (_isResetPasswordSubmitting || hasPasswordRecovery) return;
           Router.neglect(context, completePasswordRecovery);
         }
       },

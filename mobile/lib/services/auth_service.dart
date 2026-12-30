@@ -138,6 +138,15 @@ class AuthService {
   /// 復旧イベントを受けたユーザーと現在のセッションが一致するか確認する。
   String? get activeUserId => _repository.activeUserId;
 
+  String? get activeSessionId => _repository.activeSessionId;
+
+  Future<bool> hasPendingPasswordRecovery() =>
+      _repository.hasPendingPasswordRecovery();
+
+  Future<bool> endPasswordRecovery(
+          {required String userId, required String sessionId}) =>
+      _repository.endPasswordRecovery(userId: userId, sessionId: sessionId);
+
   /// Routerが復旧リンクの認証完了を判定できるよう、SDK非依存のイベントを公開する。
   Stream<AuthSessionChange> get authSessionChanges =>
       _repository.authSessionChanges;

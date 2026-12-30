@@ -184,7 +184,7 @@ void main() {
     expect(find.text(AppStrings.resetPasswordRequestAgain), findsOneWidget);
   });
 
-  testWidgets('更新中は戻る操作を抑止し完了後は戻れる', (tester) async {
+  testWidgets('更新前・更新中・通信失敗後も復旧セッションが有効なら戻れない', (tester) async {
     final completer = Completer<PasswordUpdateResult>();
     await tester.pumpWidget(
       MaterialApp(
@@ -213,6 +213,9 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(ResetPasswordScreen), findsOneWidget);
     await _enterPasswords(tester);
     await _tapSubmit(tester);
 
@@ -230,8 +233,8 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
-    expect(find.byType(ResetPasswordScreen), findsNothing);
-    expect(find.text('open'), findsOneWidget);
+    expect(find.byType(ResetPasswordScreen), findsOneWidget);
+    expect(find.text(AppStrings.resetPasswordNetworkError), findsOneWidget);
   });
 }
 

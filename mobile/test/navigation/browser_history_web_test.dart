@@ -16,6 +16,8 @@ void main() {
     final location = _window.getProperty<JSObject>('location'.toJS);
     final originalState = history.getProperty<JSAny?>('state'.toJS);
     final originalUrl = location.getProperty<JSString>('href'.toJS).toDart;
+    final originalLength =
+        history.getProperty<JSNumber>('length'.toJS).toDartInt;
     final state = <String, String>{'authHistoryIndex': '7'}.jsify()!;
     history.callMethodVarArgs<JSAny?>(
       'replaceState'.toJS,
@@ -37,5 +39,7 @@ void main() {
     );
     expect(location.getProperty<JSString>('pathname'.toJS).toDart, '/');
     expect(location.getProperty<JSString>('hash'.toJS).toDart, '#/login');
+    expect(
+        history.getProperty<JSNumber>('length'.toJS).toDartInt, originalLength);
   });
 }

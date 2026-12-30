@@ -17,6 +17,7 @@ typedef PasswordResetRequestAgainCallback = Future<void> Function();
 /// 新しいパスワードの入力・検証・表示状態を担当し、Auth通信は親へ委譲する画面。
 class ResetPasswordScreen extends StatefulWidget {
   final bool isRecoverySessionValid;
+  final bool hasPendingRecoverySession;
   final PasswordUpdateCallback onSubmit;
   final PasswordResetRequestAgainCallback? onRequestAgainPressed;
   final VoidCallback? onPasswordUpdated;
@@ -25,6 +26,7 @@ class ResetPasswordScreen extends StatefulWidget {
   const ResetPasswordScreen({
     super.key,
     required this.isRecoverySessionValid,
+    this.hasPendingRecoverySession = false,
     required this.onSubmit,
     this.onRequestAgainPressed,
     this.onPasswordUpdated,
@@ -198,8 +200,11 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     final canRequestAgain = !widget.isRecoverySessionValid || _isSessionInvalid;
 
     return PopScope(
-      // 更新処理中に復旧セッションを別画面から操作されないよう離脱を防ぐ。
-      canPop: !_isSubmitting && !_isRequestingAgain,
+      // 有効な復旧中と破棄確認待ちでは、AppBarからもセッションを残して離脱させない。
+      canPop: !widget.isRecoverySessionValid &&
+          !widget.hasPendingRecoverySession &&
+          !_isSubmitting &&
+          !_isRequestingAgain,
       child: Scaffold(
         appBar: AppBar(title: const Text(AppStrings.appName)),
         body: SafeArea(

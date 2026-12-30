@@ -523,6 +523,17 @@ class _FakeAuthRepository implements AuthRepository {
   String? get activeUserId => null;
 
   @override
+  String? get activeSessionId => null;
+
+  @override
+  Future<bool> hasPendingPasswordRecovery() async => false;
+
+  @override
+  Future<bool> endPasswordRecovery(
+          {required String userId, required String sessionId}) async =>
+      true;
+
+  @override
   Stream<AuthSessionChange> get authSessionChanges => const Stream.empty();
   int callCount = 0;
   int signInCallCount = 0;
