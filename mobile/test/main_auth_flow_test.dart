@@ -123,6 +123,25 @@ void main() {
     expect(find.text('home:recovery-user'), findsNothing);
   });
 
+  testWidgets('パスワード復旧画面中の同一復旧セッションイベントはホームへ遷移しない', (tester) async {
+    final repository = _FakeAuthRepository(hasActiveSession: true);
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialRecoveryUserId: 'recovery-user',
+        initialRecoverySessionId: repository.activeSessionId,
+        initialRecoveryVerified: true,
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    repository.emitSessionChange(userId: 'recovery-user');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ResetPasswordScreen), findsOneWidget);
+    expect(find.text('home:recovery-user'), findsNothing);
+  });
+
   testWidgets('別ユーザーへ切り替わった後の再申請はそのセッションを破棄しない', (tester) async {
     final repository = _FakeAuthRepository(hasActiveSession: true);
     await tester.pumpWidget(MyApp(
@@ -1326,6 +1345,38 @@ void main() {
     expect(find.text('home:unconfirmed-user'), findsNothing);
   });
 
+  testWidgets('期限切れイベントは更新完了までホームとプリロードを再開しない', (tester) async {
+    final refreshCompletion = Completer<bool>();
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'expired-user',
+      refreshExpiredSessionCompleter: refreshCompletion,
+    );
+    final preloadedUserIds = <String>[];
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialUserId: 'expired-user',
+        onAuthenticated: preloadedUserIds.add,
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    repository.emitSessionChange(
+      userId: 'expired-user',
+      isSessionExpired: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('home:expired-user'), findsNothing);
+    expect(preloadedUserIds, isEmpty);
+
+    refreshCompletion.complete(true);
+    await tester.pumpAndSettle();
+    expect(find.text('home:expired-user'), findsOneWidget);
+    expect(preloadedUserIds, ['expired-user']);
+  });
+
   testWidgets('ログアウト通信が失敗してもセッション消失時はログインへ戻る', (tester) async {
     final repository = _FakeAuthRepository(
       hasActiveSession: true,
@@ -1497,6 +1548,7 @@ class _FakeAuthRepository implements AuthRepository {
     this.resetPasswordCompleter,
     this.updatePasswordCompleter,
     this.pendingRecovery = false,
+    this.refreshExpiredSessionCompleter,
     String? activeUserId,
   })  : _hasActiveSession = hasActiveSession,
         _activeUserId =
@@ -1513,6 +1565,8 @@ class _FakeAuthRepository implements AuthRepository {
   final Completer<void>? updatePasswordCompleter;
   bool _hasActiveSession;
   final bool pendingRecovery;
+  final Completer<bool>? refreshExpiredSessionCompleter;
+  bool _activeSessionExpired = false;
   String sessionId = 'session-1';
   String? _activeUserId;
   int signInCallCount = 0;
@@ -1529,6 +1583,9 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   bool get hasActiveSession => _hasActiveSession;
+
+  @override
+  bool get isActiveSessionExpired => _activeSessionExpired;
 
   @override
   String? get activeUserId => _activeUserId;
@@ -1551,6 +1608,13 @@ class _FakeAuthRepository implements AuthRepository {
       // 実Repositoryと同様に、通信結果より対象セッションの残存を優先する。
     }
     return !matches();
+  }
+
+  @override
+  Future<bool> refreshExpiredSession() async {
+    final result = await refreshExpiredSessionCompleter?.future ?? true;
+    if (result) _activeSessionExpired = false;
+    return result && hasActiveSession;
   }
 
   @override
@@ -1585,9 +1649,11 @@ class _FakeAuthRepository implements AuthRepository {
   void emitSessionChange(
       {required String userId,
       bool isPersistedRecovery = false,
-      bool isEmailConfirmed = true}) {
+      bool isEmailConfirmed = true,
+      bool isSessionExpired = false}) {
     _hasActiveSession = true;
     _activeUserId = userId;
+    _activeSessionExpired = isSessionExpired;
     _authSessionChanges.add(
       AuthSessionChange(
         type: AuthSessionChangeType.other,
@@ -1596,6 +1662,7 @@ class _FakeAuthRepository implements AuthRepository {
         sessionId: sessionId,
         isPersistedRecovery: isPersistedRecovery,
         isEmailConfirmed: isEmailConfirmed,
+        isSessionExpired: isSessionExpired,
       ),
     );
   }

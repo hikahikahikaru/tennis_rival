@@ -13,7 +13,8 @@ import 'package:mobile/services/match_history_service.dart';
 import 'package:mobile/services/match_registration_service.dart';
 import 'package:mobile/services/opponent_service.dart';
 
-const authenticatedUserId = '11111111-1111-1111-1111-111111111111';
+const authenticatedUserId = '44444444-4444-4444-4444-444444444444';
+const opponentUserId = '55555555-5555-5555-5555-555555555555';
 
 void main() {
   testWidgets('試合登録と対戦相手取得に認証ユーザーIDを渡す', (tester) async {
@@ -70,7 +71,7 @@ void main() {
     );
     expect(
       registrationRepository.registration?.opponentUserId,
-      '22222222-2222-2222-2222-222222222222',
+      opponentUserId,
     );
   });
 }
@@ -83,7 +84,7 @@ class _FakeUserRepository extends UserRepository {
     requestedUserIds.add(userId);
     return const [
       UserModel(
-        id: '22222222-2222-2222-2222-222222222222',
+        id: opponentUserId,
         name: '対戦相手A',
       ),
     ];

@@ -520,6 +520,9 @@ class _FakeAuthRepository implements AuthRepository {
   bool get hasActiveSession => false;
 
   @override
+  bool get isActiveSessionExpired => false;
+
+  @override
   String? get activeUserId => null;
 
   @override
@@ -535,6 +538,9 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Stream<AuthSessionChange> get authSessionChanges => const Stream.empty();
+
+  @override
+  Future<bool> refreshExpiredSession() async => false;
   int callCount = 0;
   int signInCallCount = 0;
   int signOutCallCount = 0;

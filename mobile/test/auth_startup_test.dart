@@ -20,6 +20,7 @@ void main() {
       final started = Completer<void>();
       final result = resolveAuthStartup(
         currentSession: () => current,
+        refreshExpiredSession: () async => true,
         initialAuthState: AuthState(AuthChangeEvent.passwordRecovery, original),
         isRecoveryRoute: true,
         hasRecoveryError: false,
@@ -50,6 +51,7 @@ void main() {
     final started = Completer<void>();
     final future = resolveAuthStartup(
       currentSession: () => current,
+      refreshExpiredSession: () async => true,
       initialAuthState: AuthState(AuthChangeEvent.initialSession, original),
       isRecoveryRoute: false,
       hasRecoveryError: false,
@@ -71,6 +73,7 @@ void main() {
     current = original;
     final normal = await resolveAuthStartup(
       currentSession: () => current,
+      refreshExpiredSession: () async => true,
       initialAuthState: null,
       isRecoveryRoute: false,
       hasRecoveryError: false,
@@ -81,6 +84,45 @@ void main() {
     expect(normal.isCurrent(current), isFalse);
     normal.preloadIfCurrent(() => current, preloads.add);
     expect(preloads, isEmpty);
+  });
+
+  test('期限切れセッションは更新完了までユーザーIDを返さずプリロードしない', () async {
+    final expired = recoverySessionFixture(
+      userId: 'expired-user',
+      sessionId: 'expired-session',
+      expiresAt: 1,
+    );
+    final refreshed = recoverySessionFixture(
+      userId: 'expired-user',
+      sessionId: 'expired-session',
+    );
+    Session? current = expired;
+    final refreshCompletion = Completer<bool>();
+    final refreshStarted = Completer<void>();
+    final future = resolveAuthStartup(
+      currentSession: () => current,
+      refreshExpiredSession: () async {
+        refreshStarted.complete();
+        final refreshedOk = await refreshCompletion.future;
+        if (refreshedOk) current = refreshed;
+        return refreshedOk;
+      },
+      initialAuthState: AuthState(AuthChangeEvent.initialSession, expired),
+      isRecoveryRoute: false,
+      hasRecoveryError: false,
+      markRecovery: (_) async {},
+      hasPendingRecovery: (_) async => false,
+    );
+
+    await refreshStarted.future;
+    final preloads = <String>[];
+    expect(preloads, isEmpty);
+
+    refreshCompletion.complete(true);
+    final snapshot = await future;
+    snapshot.preloadIfCurrent(() => current, preloads.add);
+    expect(snapshot.userId, 'expired-user');
+    expect(preloads, ['expired-user']);
   });
 }
 
