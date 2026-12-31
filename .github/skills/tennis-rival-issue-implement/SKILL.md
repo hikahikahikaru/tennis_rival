@@ -36,6 +36,20 @@ description: 指定したWBSセルまたはGitHub Issueを読み、対応するI
 - WBSタブ: `WBS`
 - 進捗資料: `TENNIS_RIVAL_PROJECT_STATUS.md`
 
+## WBSステータス更新
+
+対象IssueのWBS行を、作業進捗に合わせて更新する。
+
+1. 実装開始前に対象セルから行全体を読み、Issue番号が一致することを確認する。
+2. branch作成後、作業を開始した時点で対象行の作業ステータスを`対応中`にする。
+3. `flutter analyze`、`flutter test`、その他必要な検証が成功し、PRを作成した時点で
+   作業ステータスを`Rv待ち`にする。
+4. PR URLが取得できた場合は、Issue番号列に必要に応じてPR番号も追記する。
+5. 実装中断、テスト失敗、PR作成失敗のときは`Rv待ち`へ変更せず、状態を`対応中`のまま残す。
+6. Merge前にWBSを`完了`へ変更しない。`完了`への更新は
+   `tennis-rival-progress-sync` Skillに委ねる。
+7. 未指定のWBS行は変更しない。
+
 ## 開始前の安全確認
 
 1. `README.md` と `TENNIS_RIVAL_PROJECT_STATUS.md` を読む。
@@ -48,6 +62,8 @@ description: 指定したWBSセルまたはGitHub Issueを読み、対応するI
    - 同じIssueのOpen PRがある場合は、新規作成せず停止して確認する。
    - remote branchが存在する場合は、再利用するか新branchにするかを確認する。
 8. IssueがClosed、重複、対象外、または仕様が未確定なら、勝手に実装せず確認する。
+9. WBS対象行のIssue番号とIssueが一致し、branchを作成した後に作業ステータスを
+   `対応中`へ更新する。
 
 ## 実装範囲の決定
 
@@ -75,6 +91,7 @@ description: 指定したWBSセルまたはGitHub Issueを読み、対応するI
 2. branch名はWBSのIssue番号列とGitHub Issue番号を一致させる。
 3. branch作成後、作業対象のIssue番号とベースcommitを記録する。
 4. 既存の未追跡ファイルをbranchへ含めない。
+5. WBSの対象行が`対応中`になっていることを再確認する。
 
 ## 実装ルール
 
@@ -146,6 +163,7 @@ Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
 
 branchをpushし、`main`をbaseとしてPull Requestを作成する。
 タイトルはIssue名に対応した日本語とし、本文に`Closes #<Issue番号>`を含める。
+PR作成後、PR URLを対象WBS行へ反映し、作業ステータスを`Rv待ち`へ更新する。
 
 ### PR本文テンプレート
 
@@ -241,12 +259,16 @@ PR作成前に、次を満たす。
 - `git diff --check` が成功している。
 - DB変更時はMigrationとRLS/権限を確認している。
 - branchをpushし、`main`向けPRを作成した。
+- 作業中はWBSの対象行を`対応中`へ更新した。
+- PR作成後はWBSの対象行を`Rv待ち`へ更新した。
+- WBSの未指定行やMerge前の`完了`状態を変更していない。
 - PRに具体的なスクリーンショット貼付欄付き動作確認手順がある。
 - 既存の未追跡ファイルやユーザー変更を含めていない。
 
 ## 注意事項
 
 - ユーザーがPR作成まで明示している場合を除き、外部へpush/PR作成する前に確認する。
-- Merge、Issue Close、WBS更新はこのSkillの既定範囲では行わない。
+- Merge、Issue Close、WBSの`完了`更新はこのSkillの既定範囲では行わない。
+- WBSは対象Issueの行だけを`対応中`→`Rv待ち`へ更新する。
 - PR作成後はPR URLと、実行したテスト結果、未確認の手動項目を報告する。
 - 失敗したテストを無視したり、期待結果を推測で成功扱いしたりしない。
