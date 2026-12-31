@@ -32,6 +32,7 @@ class LoginScreen extends StatefulWidget {
   final LoginSubmitCallback onSubmit;
   final VoidCallback? onLoginSucceeded;
   final VoidCallback? onSignUpPressed;
+  final VoidCallback? onForgotPasswordPressed;
   final String? noticeMessage;
 
   const LoginScreen({
@@ -39,6 +40,7 @@ class LoginScreen extends StatefulWidget {
     required this.onSubmit,
     this.onLoginSucceeded,
     this.onSignUpPressed,
+    this.onForgotPasswordPressed,
     this.noticeMessage,
   });
 
@@ -244,6 +246,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: fieldsEnabled ? _submit : null,
                 ),
                 const SizedBox(height: AppSizes.spacingMedium),
+                TextButton(
+                  onPressed:
+                      fieldsEnabled ? widget.onForgotPasswordPressed : null,
+                  child: const Text(AppStrings.loginForgotPasswordPrompt),
+                ),
                 TextButton(
                   // 認証結果が確定した後に別の登録フローへ移らないよう、入力欄と同じ条件で制御する。
                   onPressed: fieldsEnabled ? widget.onSignUpPressed : null,

@@ -58,6 +58,55 @@ class AppStrings {
   static const String loginPasswordShow = 'パスワードを表示';
   static const String loginPasswordHide = 'パスワードを非表示';
   static const String loginSignUpPrompt = '新規アカウント登録はこちら';
+  static const String loginForgotPasswordPrompt = 'パスワードを忘れた方はこちら';
+  // ForgotPasswordScreen
+  static const String forgotPasswordTitle = 'パスワードの再設定';
+  static const String forgotPasswordDescription =
+      '登録したメールアドレスを入力してください。再設定用のリンクをご案内します。';
+  static const String forgotPasswordEmailLabel = 'メールアドレス';
+  static const String forgotPasswordEmailHint = '例：name@example.com';
+  static const String forgotPasswordEmailRequired = 'メールアドレスを入力してください';
+  static const String forgotPasswordEmailInvalid = 'メールアドレスの形式が正しくありません';
+  static const String forgotPasswordSubmit = '再設定メールを送信';
+  static const String forgotPasswordSubmitting = '送信中...';
+  static const String forgotPasswordLoginPrompt = 'ログイン画面に戻る';
+  static const String forgotPasswordAccepted =
+      '入力したメールアドレスが登録されている場合、パスワード再設定メールを送信しました。';
+  static const String forgotPasswordRateLimited =
+      '短時間に送信が繰り返されました。しばらく待ってからもう一度お試しください';
+  static const String forgotPasswordFailed =
+      '再設定メールを送信できませんでした。しばらくしてからもう一度お試しください';
+  static const String forgotPasswordNetworkError =
+      '通信に失敗しました。通信環境を確認してもう一度お試しください';
+  static const String forgotPasswordUnexpectedError =
+      'パスワード再設定中に予期しないエラーが発生しました';
+  // ResetPasswordScreen
+  static const String resetPasswordTitle = '新しいパスワードを設定';
+  static const String resetPasswordDescription = '新しいパスワードを8文字以上で入力してください。';
+  static const String resetPasswordLabel = '新しいパスワード';
+  static const String resetPasswordHint = '8文字以上で入力';
+  static const String resetPasswordConfirmLabel = '新しいパスワード（確認用）';
+  static const String resetPasswordConfirmHint = 'もう一度入力';
+  static const String resetPasswordRequired = '新しいパスワードを入力してください';
+  static const String resetPasswordTooShort = 'パスワードは8文字以上で入力してください';
+  static const String resetPasswordConfirmRequired = '確認用パスワードを入力してください';
+  static const String resetPasswordMismatch = 'パスワードが一致しません';
+  static const String resetPasswordShow = 'パスワードを表示';
+  static const String resetPasswordHide = 'パスワードを非表示';
+  static const String resetPasswordConfirmShow = '確認用パスワードを表示';
+  static const String resetPasswordConfirmHide = '確認用パスワードを非表示';
+  static const String resetPasswordSubmit = 'パスワードを変更';
+  static const String resetPasswordSubmitting = '変更中...';
+  static const String resetPasswordCompleted = 'パスワードを変更しました';
+  static const String resetPasswordFailed = 'パスワードを変更できませんでした。入力内容を確認してください';
+  static const String resetPasswordNetworkError =
+      '通信に失敗しました。通信環境を確認してもう一度お試しください';
+  static const String resetPasswordRateLimited =
+      '短時間に操作が繰り返されました。しばらく待ってからもう一度お試しください';
+  static const String resetPasswordUnexpectedError = 'パスワード変更中に予期しないエラーが発生しました';
+  static const String resetPasswordInvalidLink =
+      '再設定リンクが無効または期限切れです。再設定メールをもう一度送信してください。';
+  static const String resetPasswordRequestAgain = '再設定メールを再申請する';
   static const String authenticationInputInvalid = '入力内容を確認してください';
   static const String authenticationEmailNotConfirmed =
       'メールアドレスの確認が完了していません。確認メールをご確認ください';
@@ -126,6 +175,8 @@ class AppStrings {
   static const String opponentNotFound = '対戦相手が見つかりません';
   static const String opponentFetchFailed = '対戦相手の取得に失敗しました';
   static const String retry = '再試行';
+  static const String authStartupFailed =
+      '認証機能を初期化できませんでした。通信環境を確認して再試行してください。';
   static const String unselected = '未選択';
   static const String matchFormat = '試合形式';
   static const String oneSet = '1セット';

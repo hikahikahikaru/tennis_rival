@@ -268,6 +268,84 @@ void main() {
         expect(requests.last.url.path, '/auth/v1/logout');
       }
     });
+
+    test('sends a password reset email with the redirect URL', () async {
+      final requests = <http.Request>[];
+      final client = _clientReturning(
+        requests,
+        (request) => _jsonResponse({}, request),
+      );
+      addTearDown(client.dispose);
+
+      await SupabaseAuthRepository(client: client).resetPasswordForEmail(
+        email: 'takeshi@example.com',
+        redirectTo: 'https://app.example.com/reset-password',
+      );
+
+      final request = requests.single;
+      expect(request.url.path, '/auth/v1/recover');
+      expect(request.method, 'POST');
+      expect(
+        request.url.queryParameters['redirect_to'],
+        'https://app.example.com/reset-password',
+      );
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['email'], 'takeshi@example.com');
+    });
+
+    test('updates the password using the current recovery session', () async {
+      final requests = <http.Request>[];
+      final client = _clientReturning(requests, (request) {
+        if (request.url.path == '/auth/v1/token') {
+          return _jsonResponse({
+            'access_token': 'test-access-token',
+            'token_type': 'bearer',
+            'expires_in': 3600,
+            'refresh_token': 'test-refresh-token',
+            'user': _userJson(),
+          }, request);
+        }
+        return _jsonResponse(_userJson(), request);
+      });
+      addTearDown(client.dispose);
+      final repository = SupabaseAuthRepository(client: client);
+      await repository.signIn(
+        email: 'takeshi@example.com',
+        password: 'old-password',
+      );
+
+      await repository.updatePassword(password: 'new-password8');
+
+      final request = requests.last;
+      expect(request.url.path, '/auth/v1/user');
+      expect(request.method, 'PUT');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['password'], 'new-password8');
+    });
+
+    test('forwards password reset Auth failures', () async {
+      final client = _clientReturning(
+        [],
+        (request) => http.Response(
+          jsonEncode({
+            'error_code': 'over_email_send_rate_limit',
+            'msg': 'too many requests',
+          }),
+          429,
+          headers: {'content-type': 'application/json'},
+          request: request,
+        ),
+      );
+      addTearDown(client.dispose);
+
+      await expectLater(
+        SupabaseAuthRepository(client: client).resetPasswordForEmail(
+          email: 'takeshi@example.com',
+          redirectTo: 'https://app.example.com/reset-password',
+        ),
+        throwsA(isA<AuthException>()),
+      );
+    });
   });
 }
 
