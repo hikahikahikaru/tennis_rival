@@ -236,7 +236,12 @@ void main() {
   testWidgets('GroupListScreen opens detail screen from group card',
       (WidgetTester tester) async {
     await tester.pumpWidget(
-      const MaterialApp(home: GroupListScreen(groups: MockData.groups)),
+      const MaterialApp(
+        home: GroupListScreen(
+          groups: MockData.groups,
+          currentUserId: 'user-1',
+        ),
+      ),
     );
 
     await tester.tap(find.text('週末テニス'));
@@ -249,7 +254,12 @@ void main() {
       (WidgetTester tester) async {
     await useTallViewport(tester);
     await tester.pumpWidget(
-      const MaterialApp(home: GroupListScreen(groups: MockData.groups)),
+      const MaterialApp(
+        home: GroupListScreen(
+          groups: MockData.groups,
+          currentUserId: 'user-1',
+        ),
+      ),
     );
 
     await tester.tap(find.text('週末テニス'));
@@ -269,7 +279,12 @@ void main() {
       (WidgetTester tester) async {
     await useTallViewport(tester);
     await tester.pumpWidget(
-      const MaterialApp(home: GroupListScreen(groups: MockData.groups)),
+      const MaterialApp(
+        home: GroupListScreen(
+          groups: MockData.groups,
+          currentUserId: 'user-1',
+        ),
+      ),
     );
 
     await tester.tap(find.text('テニスサークル'));

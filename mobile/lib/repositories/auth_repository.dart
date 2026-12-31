@@ -48,6 +48,7 @@ class AuthSessionChange {
   final bool hasSession;
   final String? sessionId;
   final bool isPersistedRecovery;
+  final bool isEmailConfirmed;
 
   const AuthSessionChange({
     required this.type,
@@ -55,12 +56,16 @@ class AuthSessionChange {
     required this.hasSession,
     this.sessionId,
     this.isPersistedRecovery = false,
+    this.isEmailConfirmed = true,
   });
 
   bool get isPasswordRecovery =>
       type == AuthSessionChangeType.passwordRecovery &&
       hasSession &&
       userId != null;
+
+  bool get isAuthenticated =>
+      !isPasswordRecovery && hasSession && isEmailConfirmed && userId != null;
 }
 
 /// 登録後のユーザーとセッション発行有無だけを上位層へ公開する。
@@ -162,6 +167,7 @@ class SupabaseAuthRepository implements AuthRepository {
           sessionId: authSessionId(session),
           isPersistedRecovery: session != null &&
               (isRecovery || await recoveryStore.contains(session)),
+          isEmailConfirmed: session?.user.emailConfirmedAt != null,
         );
       });
 

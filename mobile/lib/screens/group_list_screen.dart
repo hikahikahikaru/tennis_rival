@@ -20,11 +20,13 @@ import 'match_history_screen.dart';
 class GroupListScreen extends StatefulWidget {
   final List<GroupSummary>? groups;
   final GroupService? groupService;
+  final String currentUserId;
 
   const GroupListScreen({
     super.key,
     this.groups,
     this.groupService,
+    required this.currentUserId,
   });
 
   @override
@@ -128,7 +130,11 @@ class _GroupListScreenState extends State<GroupListScreen> {
     if (label == AppStrings.navStats) {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => const MatchHistoryScreen()),
+        MaterialPageRoute(
+          builder: (context) => MatchHistoryScreen(
+            currentUserId: widget.currentUserId,
+          ),
+        ),
       );
       return;
     }
@@ -136,7 +142,11 @@ class _GroupListScreenState extends State<GroupListScreen> {
     if (label == AppStrings.navEntry) {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => const MatchEntryScreen()),
+        MaterialPageRoute(
+          builder: (context) => MatchEntryScreen(
+            currentUserId: widget.currentUserId,
+          ),
+        ),
       );
       return;
     }

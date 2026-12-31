@@ -81,7 +81,9 @@ void main() {
   testWidgets('GroupListScreen opens join screen from join button',
       (WidgetTester tester) async {
     await tester.pumpWidget(
-      const MaterialApp(home: GroupListScreen(groups: [])),
+      const MaterialApp(
+        home: GroupListScreen(groups: [], currentUserId: 'user-1'),
+      ),
     );
 
     await tester.tap(find.text('グループに参加'));

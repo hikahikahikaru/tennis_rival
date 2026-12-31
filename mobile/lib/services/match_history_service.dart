@@ -1,4 +1,3 @@
-import '../mocks/mock_data.dart';
 import '../models/match_history_item.dart';
 import '../models/match_history_query.dart';
 import '../models/match_type.dart';
@@ -21,22 +20,22 @@ class MatchHistoryService {
   MatchHistoryService({MatchHistoryRepository? repository})
       : _repository = repository ?? SupabaseMatchHistoryRepository();
 
-  List<MatchHistoryItem> cachedRecentMatches({String? currentUserId}) {
-    final targetUserId = currentUserId ?? MockData.currentUserId;
-    return _cache[targetUserId] ?? const [];
+  List<MatchHistoryItem> cachedRecentMatches({
+    required String currentUserId,
+  }) {
+    return _cache[currentUserId] ?? const [];
   }
 
   Future<List<MatchHistoryItem>> loadRecentMatches({
-    String? currentUserId,
+    required String currentUserId,
     bool forceRefresh = false,
   }) {
-    final targetUserId = currentUserId ?? MockData.currentUserId;
-    final cachedMatches = _cache[targetUserId];
+    final cachedMatches = _cache[currentUserId];
     if (cachedMatches != null && !forceRefresh) {
       return Future.value(cachedMatches);
     }
 
-    final inFlightRequest = _inFlightRequests[targetUserId];
+    final inFlightRequest = _inFlightRequests[currentUserId];
     if (inFlightRequest != null) {
       return inFlightRequest;
     }
@@ -44,12 +43,12 @@ class MatchHistoryService {
     // プリロードと画面取得が重なっても、同一ユーザーでは一つの通信完了を共有する。
     final requestGeneration = _cacheGeneration;
     late final Future<List<MatchHistoryItem>> request;
-    request = _fetchAndCache(targetUserId, requestGeneration).whenComplete(() {
-      if (identical(_inFlightRequests[targetUserId], request)) {
-        _inFlightRequests.remove(targetUserId);
+    request = _fetchAndCache(currentUserId, requestGeneration).whenComplete(() {
+      if (identical(_inFlightRequests[currentUserId], request)) {
+        _inFlightRequests.remove(currentUserId);
       }
     });
-    _inFlightRequests[targetUserId] = request;
+    _inFlightRequests[currentUserId] = request;
     return request;
   }
 
@@ -60,14 +59,13 @@ class MatchHistoryService {
   }
 
   List<MatchHistoryItem> cachedMatchesByMonth({
-    String? currentUserId,
+    required String currentUserId,
     required int year,
     required int month,
     Set<MatchType> matchTypes = const {MatchType.singles},
   }) {
-    final targetUserId = currentUserId ?? MockData.currentUserId;
     return _monthCache[_monthCacheKey(
-          targetUserId,
+          currentUserId,
           year,
           month,
           matchTypes,
@@ -76,15 +74,14 @@ class MatchHistoryService {
   }
 
   Future<List<MatchHistoryItem>> loadMatchesByMonth({
-    String? currentUserId,
+    required String currentUserId,
     required int year,
     required int month,
     Set<MatchType> matchTypes = const {MatchType.singles},
     bool forceRefresh = false,
   }) {
-    final targetUserId = currentUserId ?? MockData.currentUserId;
     final cacheKey = _monthCacheKey(
-      targetUserId,
+      currentUserId,
       year,
       month,
       matchTypes,
@@ -100,7 +97,7 @@ class MatchHistoryService {
     }
 
     final query = MatchHistoryQuery.forMonth(
-      currentUserId: targetUserId,
+      currentUserId: currentUserId,
       year: year,
       month: month,
       matchTypes: matchTypes,

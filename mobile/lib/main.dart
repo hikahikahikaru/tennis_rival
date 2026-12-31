@@ -562,15 +562,17 @@ class _MyAppState extends State<MyApp> {
               userId == _authService.activeUserId);
       return;
     }
-    if (change.isPersistedRecovery &&
-        !_routerDelegate.matchesRecoverySession(
-            change.userId, change.sessionId)) {
-      setState(() {
-        _currentUserId = null;
-        _authenticatedUserId = null;
-      });
-      _routerDelegate.activatePasswordRecovery(change.userId!, change.sessionId,
-          verified: false);
+    if (change.isPersistedRecovery) {
+      if (!_routerDelegate.matchesRecoverySession(
+          change.userId, change.sessionId)) {
+        setState(() {
+          _currentUserId = null;
+          _authenticatedUserId = null;
+        });
+        _routerDelegate.activatePasswordRecovery(
+            change.userId!, change.sessionId,
+            verified: false);
+      }
       return;
     }
     if (_routerDelegate.hasPasswordRecovery &&
@@ -579,6 +581,34 @@ class _MyAppState extends State<MyApp> {
                 change.userId, change.sessionId))) {
       // signedOutや別ユーザーへの切替を検知した時点で更新権限を失効させる。
       _routerDelegate.invalidatePasswordRecovery();
+      return;
+    }
+
+    final userId = change.userId;
+    if (userId == null ||
+        !change.isAuthenticated ||
+        !_authService.hasActiveSession ||
+        userId != _authService.activeUserId) {
+      if (_currentUserId == null && _authenticatedUserId == null) return;
+      setState(() {
+        _currentUserId = null;
+        _authenticatedUserId = null;
+      });
+      _routerDelegate.setAuthenticatedUser(null);
+      return;
+    }
+
+    if (_currentUserId == userId) return;
+    setState(() {
+      _currentUserId = userId;
+      _authenticatedUserId = userId;
+    });
+    _routerDelegate.setAuthenticatedUser(userId);
+    final onAuthenticated = widget.onAuthenticated;
+    if (onAuthenticated != null) {
+      onAuthenticated(userId);
+    } else {
+      _preloadAuthenticatedData(userId);
     }
   }
 

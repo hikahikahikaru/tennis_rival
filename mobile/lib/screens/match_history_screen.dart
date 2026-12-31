@@ -5,7 +5,6 @@ import '../constants/app_nav_items.dart';
 import '../constants/app_sizes.dart';
 import '../constants/app_strings.dart';
 import '../constants/app_text_styles.dart';
-import '../mocks/mock_data.dart';
 import '../models/match_detail.dart';
 import '../models/match_history_item.dart';
 import '../models/user_stats.dart';
@@ -26,7 +25,7 @@ class MatchHistoryScreen extends StatefulWidget {
   final MatchHistoryService? matchHistoryService;
   final MatchDetailService? matchDetailService;
   final MatchMemoService? matchMemoService;
-  final String? currentUserId;
+  final String currentUserId;
 
   const MatchHistoryScreen({
     super.key,
@@ -34,7 +33,7 @@ class MatchHistoryScreen extends StatefulWidget {
     this.matchHistoryService,
     this.matchDetailService,
     this.matchMemoService,
-    this.currentUserId,
+    required this.currentUserId,
   });
 
   @override
@@ -82,7 +81,7 @@ class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
         widget.matchDetailService ?? MatchDetailService.instance;
     _matchMemoService = widget.matchMemoService ??
         MatchMemoService(matchHistoryService: _matchHistoryService);
-    _currentUserId = widget.currentUserId ?? MockData.currentUserId;
+    _currentUserId = widget.currentUserId;
   }
 
   List<DateTime> get _matchDates =>
@@ -140,7 +139,9 @@ class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const MatchEntryScreen(),
+        builder: (context) => MatchEntryScreen(
+          currentUserId: _currentUserId,
+        ),
       ),
     );
   }
@@ -224,7 +225,11 @@ class _MatchHistoryScreenState extends State<MatchHistoryScreen> {
     if (selectedItem.label == AppStrings.navGroup) {
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => const GroupListScreen()),
+        MaterialPageRoute(
+          builder: (context) => GroupListScreen(
+            currentUserId: _currentUserId,
+          ),
+        ),
       );
       return;
     }

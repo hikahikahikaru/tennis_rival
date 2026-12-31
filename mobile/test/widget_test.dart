@@ -41,6 +41,7 @@ void main() {
       MaterialApp(
         theme: AppTheme.lightTheme,
         home: HomeScreen(
+          currentUserId: MockData.currentUserId,
           matchHistoryService: resolvedHistoryService,
           matchMemoService: MatchMemoService(
             repository: memoRepository ?? _FakeMatchMemoRepository(),
@@ -218,7 +219,11 @@ void main() {
     );
     final service = MatchHistoryService(repository: repository);
     final now = DateTime.now();
-    await service.loadMatchesByMonth(year: now.year, month: now.month);
+    await service.loadMatchesByMonth(
+      currentUserId: MockData.currentUserId,
+      year: now.year,
+      month: now.month,
+    );
 
     await pumpHome(tester, historyService: service);
 

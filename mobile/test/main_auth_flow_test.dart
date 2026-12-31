@@ -98,6 +98,31 @@ void main() {
     expect(repository.hasActiveSession, isTrue);
   });
 
+  testWidgets('保存済み復旧セッションの通常イベントをホームへ昇格しない', (tester) async {
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'recovery-user',
+    );
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialRecoveryUserId: 'recovery-user',
+        initialRecoverySessionId: repository.activeSessionId,
+        initialRecoveryVerified: true,
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    repository.emitSessionChange(
+      userId: 'recovery-user',
+      isPersistedRecovery: true,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ResetPasswordScreen), findsOneWidget);
+    expect(find.text('home:recovery-user'), findsNothing);
+  });
+
   testWidgets('別ユーザーへ切り替わった後の再申請はそのセッションを破棄しない', (tester) async {
     final repository = _FakeAuthRepository(hasActiveSession: true);
     await tester.pumpWidget(MyApp(
@@ -1256,6 +1281,51 @@ void main() {
         Navigator.of(tester.element(find.byType(LoginScreen))).canPop(), false);
   });
 
+  testWidgets('Auth状態変更でユーザー切替とセッション失効を保護画面へ反映する', (tester) async {
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'user-a',
+    );
+    final preloadedUserIds = <String>[];
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialUserId: 'user-a',
+        onAuthenticated: preloadedUserIds.add,
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    repository.emitSessionChange(userId: 'user-b');
+    await tester.pumpAndSettle();
+    expect(find.text('home:user-b'), findsOneWidget);
+    expect(preloadedUserIds, ['user-b']);
+
+    repository.emitSignedOut();
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('home:user-b'), findsNothing);
+  });
+
+  testWidgets('メール未確認のAuth状態変更ではホームへ移らない', (tester) async {
+    final repository = _FakeAuthRepository();
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    repository.emitSessionChange(
+      userId: 'unconfirmed-user',
+      isEmailConfirmed: false,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.text('home:unconfirmed-user'), findsNothing);
+  });
+
   testWidgets('ログアウト通信が失敗してもセッション消失時はログインへ戻る', (tester) async {
     final repository = _FakeAuthRepository(
       hasActiveSession: true,
@@ -1513,7 +1583,9 @@ class _FakeAuthRepository implements AuthRepository {
   }
 
   void emitSessionChange(
-      {required String userId, bool isPersistedRecovery = false}) {
+      {required String userId,
+      bool isPersistedRecovery = false,
+      bool isEmailConfirmed = true}) {
     _hasActiveSession = true;
     _activeUserId = userId;
     _authSessionChanges.add(
@@ -1523,6 +1595,7 @@ class _FakeAuthRepository implements AuthRepository {
         hasSession: true,
         sessionId: sessionId,
         isPersistedRecovery: isPersistedRecovery,
+        isEmailConfirmed: isEmailConfirmed,
       ),
     );
   }

@@ -177,7 +177,7 @@ flowchart LR
 - `OpponentService`: 通信中の `Future` を共有し、起動直後の呼び出しでも空リストを即返却しません。
 - `OpponentPickerSheet`: ローディング、通信エラー、候補0人、候補一覧を分けて表示し、通信エラー時は再試行できます。
 
-現在はログイン機能未実装のため、基準ユーザーは `mocks/mock_data.dart` の仮ユーザーです。認証実装時は Supabase Auth のユーザーIDへ切り替え、ユーザー変更時にはキャッシュを破棄します。
+ログイン済みの画面・Serviceでは、Supabase AuthセッションのユーザーUUIDを必須の基準ユーザーとして利用します。本番コードで `mocks/mock_data.dart` のユーザーIDへフォールバックせず、未ログイン時は認証済みデータを取得しません。
 
 ---
 
@@ -274,7 +274,8 @@ DBのテーブルや制約を変更するときは、 [supabase/migrations/20260
 
 ## 現在の制約と今後の対応
 
-- ログイン機能未実装のため、現在の基準ユーザーは `mocks/mock_data.dart` の仮ユーザーです。
-- 認証実装時は `Supabase.instance.client.auth.currentUser?.id` を利用し、ログアウトやユーザー変更時にキャッシュを破棄します。
+- ログイン済みの本人IDは `Supabase.instance.client.auth.currentSession?.user.id` を基準とし、画面からServiceまで明示的に引き継ぎます。
+- 未ログイン時やメール未確認セッションでは、ユーザー依存の取得・登録を開始しません。
+- ログアウトやユーザー変更時の全Serviceキャッシュ統合破棄は、認証変更時の対応で継続して整備します。
 - 本番環境のURLとPublishable keyは、環境ごとの `--dart-define` またはCI/CDのシークレットから注入します。
 - 試合結果のDB登録では、選択した `UserModel.id` を対戦相手の外部キーとして利用します。
