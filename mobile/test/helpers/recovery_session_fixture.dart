@@ -8,6 +8,7 @@ Session recoverySessionFixture({
   String userId = 'recovery-user',
   String sessionId = 'recovery-session',
   int issuedAt = 1,
+  int expiresAt = 4102444800,
   bool hasRecoveryMethod = false,
 }) {
   String encode(Object value) =>
@@ -17,7 +18,7 @@ Session recoverySessionFixture({
           'sub': userId,
           'session_id': sessionId,
           'iat': issuedAt,
-          'exp': 4102444800,
+          'exp': expiresAt,
           if (hasRecoveryMethod)
             'amr': [
               {'method': 'recovery', 'timestamp': issuedAt}

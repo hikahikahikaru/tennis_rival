@@ -7,6 +7,8 @@ import 'recovery_session_storage.dart';
 abstract class AuthRepository {
   bool get hasActiveSession;
 
+  bool get isActiveSessionExpired;
+
   String? get activeUserId;
 
   String? get activeSessionId;
@@ -17,6 +19,8 @@ abstract class AuthRepository {
       {required String userId, required String sessionId});
 
   Stream<AuthSessionChange> get authSessionChanges;
+
+  Future<bool> refreshExpiredSession();
 
   Future<AuthSignUpResponse> signUp({
     required String displayName,
@@ -48,6 +52,8 @@ class AuthSessionChange {
   final bool hasSession;
   final String? sessionId;
   final bool isPersistedRecovery;
+  final bool isEmailConfirmed;
+  final bool isSessionExpired;
 
   const AuthSessionChange({
     required this.type,
@@ -55,11 +61,20 @@ class AuthSessionChange {
     required this.hasSession,
     this.sessionId,
     this.isPersistedRecovery = false,
+    this.isEmailConfirmed = true,
+    this.isSessionExpired = false,
   });
 
   bool get isPasswordRecovery =>
       type == AuthSessionChangeType.passwordRecovery &&
       hasSession &&
+      userId != null;
+
+  bool get isAuthenticated =>
+      !isPasswordRecovery &&
+      hasSession &&
+      isEmailConfirmed &&
+      !isSessionExpired &&
       userId != null;
 }
 
@@ -89,6 +104,7 @@ class SupabaseAuthRepository implements AuthRepository {
   final SupabaseClient? _client;
   final RecoverySessionStore recoveryStore;
   final RecoveryAwareLocalStorage? sessionStorage;
+  Future<bool>? _expiredRefreshInFlight;
 
   SupabaseAuthRepository(
       {SupabaseClient? client,
@@ -101,7 +117,16 @@ class SupabaseAuthRepository implements AuthRepository {
   SupabaseClient get client => _client ?? Supabase.instance.client;
 
   @override
-  bool get hasActiveSession => client.auth.currentSession != null;
+  bool get hasActiveSession {
+    final session = client.auth.currentSession;
+    return session != null && !session.isExpired;
+  }
+
+  @override
+  bool get isActiveSessionExpired {
+    final session = client.auth.currentSession;
+    return session != null && session.isExpired;
+  }
 
   @override
   String? get activeUserId => client.auth.currentSession?.user.id;
@@ -137,9 +162,27 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Stream<AuthSessionChange> get authSessionChanges =>
-      client.auth.onAuthStateChange.asyncMap((state) async {
-        final session = state.session;
+      client.auth.onAuthStateChange.asyncExpand((state) async* {
+        var session = state.session;
         final isRecovery = state.event == AuthChangeEvent.passwordRecovery;
+        if (!isRecovery && session?.isExpired == true) {
+          yield AuthSessionChange(
+            type: AuthSessionChangeType.other,
+            userId: session?.user.id,
+            hasSession: true,
+            sessionId: authSessionId(session),
+            isPersistedRecovery: await recoveryStore.contains(session),
+            isEmailConfirmed: session?.user.emailConfirmedAt != null,
+            isSessionExpired: true,
+          );
+          try {
+            if (await refreshExpiredSession()) {
+              session = client.auth.currentSession;
+            }
+          } on AuthException {
+            // 更新失敗時はSDKのsignedOutイベントへ認証境界の復旧を委ねる。
+          }
+        }
         var verified = isRecovery;
         if (isRecovery && session != null) {
           try {
@@ -149,7 +192,7 @@ class SupabaseAuthRepository implements AuthRepository {
             verified = false;
           }
         }
-        return AuthSessionChange(
+        yield AuthSessionChange(
           type: switch (state.event) {
             AuthChangeEvent.passwordRecovery => verified
                 ? AuthSessionChangeType.passwordRecovery
@@ -162,8 +205,33 @@ class SupabaseAuthRepository implements AuthRepository {
           sessionId: authSessionId(session),
           isPersistedRecovery: session != null &&
               (isRecovery || await recoveryStore.contains(session)),
+          isEmailConfirmed: session?.user.emailConfirmedAt != null,
+          isSessionExpired: session?.isExpired == true,
         );
       });
+
+  @override
+  Future<bool> refreshExpiredSession() {
+    final session = client.auth.currentSession;
+    if (session == null) return Future.value(false);
+    if (!session.isExpired) return Future.value(true);
+    final inFlight = _expiredRefreshInFlight;
+    if (inFlight != null) return inFlight;
+
+    late final Future<bool> refresh;
+    refresh = _refreshExpiredSession().whenComplete(() {
+      if (identical(_expiredRefreshInFlight, refresh)) {
+        _expiredRefreshInFlight = null;
+      }
+    });
+    _expiredRefreshInFlight = refresh;
+    return refresh;
+  }
+
+  Future<bool> _refreshExpiredSession() async {
+    final refreshed = await client.auth.refreshSession();
+    return refreshed.session != null && !refreshed.session!.isExpired;
+  }
 
   @override
   Future<AuthSignUpResponse> signUp({

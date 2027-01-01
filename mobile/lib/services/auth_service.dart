@@ -135,10 +135,14 @@ class AuthService {
   /// ログアウト通信の成否とは別に、端末上の認証状態を確認する。
   bool get hasActiveSession => _repository.hasActiveSession;
 
+  bool get isActiveSessionExpired => _repository.isActiveSessionExpired;
+
   /// 復旧イベントを受けたユーザーと現在のセッションが一致するか確認する。
   String? get activeUserId => _repository.activeUserId;
 
   String? get activeSessionId => _repository.activeSessionId;
+
+  Future<bool> refreshExpiredSession() => _repository.refreshExpiredSession();
 
   Future<bool> hasPendingPasswordRecovery() =>
       _repository.hasPendingPasswordRecovery();

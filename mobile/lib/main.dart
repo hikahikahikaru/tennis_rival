@@ -88,8 +88,12 @@ Future<void> _startApplication(Uri initialRouteUri) async {
   final isResetPasswordReload =
       initialRoutePath == '/reset-password' || hasRecoveryError;
   Session? currentSession() => Supabase.instance.client.auth.currentSession;
+  final authService = AuthService(
+      repository: SupabaseAuthRepository(
+          recoveryStore: recoveryStore, sessionStorage: storage));
   Future<AuthStartupSnapshot> resolve(AuthState? state) => resolveAuthStartup(
         currentSession: currentSession,
+        refreshExpiredSession: authService.refreshExpiredSession,
         initialAuthState: state,
         isRecoveryRoute: isResetPasswordReload,
         hasRecoveryError: hasRecoveryError,
@@ -118,9 +122,6 @@ Future<void> _startApplication(Uri initialRouteUri) async {
     ));
     return;
   }
-  final authService = AuthService(
-      repository: SupabaseAuthRepository(
-          recoveryStore: recoveryStore, sessionStorage: storage));
   // ここから画面生成までawaitを挟まず、プリロードにも同じ判定を使う。
   if (!snapshot.preloadIfCurrent(currentSession, _preloadAuthenticatedData)) {
     runApp(AuthStartupErrorApp(
@@ -169,7 +170,8 @@ class AuthStartupSnapshot {
       consistent && sameAuthSession(session, current);
   String? get userId => consistent &&
           !blockRestoredSession &&
-          session?.user.emailConfirmedAt != null
+          session?.user.emailConfirmedAt != null &&
+          session?.isExpired == false
       ? session!.user.id
       : null;
   String? get recoveryUserId =>
@@ -189,12 +191,22 @@ class AuthStartupSnapshot {
 @visibleForTesting
 Future<AuthStartupSnapshot> resolveAuthStartup({
   required Session? Function() currentSession,
+  required Future<bool> Function() refreshExpiredSession,
   required AuthState? initialAuthState,
   required bool isRecoveryRoute,
   required bool hasRecoveryError,
   required Future<void> Function(Session) markRecovery,
   required Future<bool> Function(Session?) hasPendingRecovery,
 }) async {
+  if (currentSession()?.isExpired == true && !await refreshExpiredSession()) {
+    return const AuthStartupSnapshot(
+      session: null,
+      recoveryVerified: false,
+      pendingRecovery: false,
+      blockRestoredSession: true,
+      consistent: false,
+    );
+  }
   final session = currentSession();
   AuthStartupSnapshot invalid() => AuthStartupSnapshot(
         session: session,
@@ -469,7 +481,7 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late final AuthService _authService;
   late final _AppRouterDelegate _routerDelegate;
   late final _GuardedRouteInformationProvider _routeInformationProvider;
@@ -481,6 +493,7 @@ class _MyAppState extends State<MyApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _authService = widget.authService ?? AuthService();
     final initialRoutePath = widget.initialRoutePath ??
         Uri.parse(
@@ -562,30 +575,98 @@ class _MyAppState extends State<MyApp> {
               userId == _authService.activeUserId);
       return;
     }
-    if (change.isPersistedRecovery &&
-        !_routerDelegate.matchesRecoverySession(
-            change.userId, change.sessionId)) {
+    if (change.isPersistedRecovery) {
+      if (!_routerDelegate.matchesRecoverySession(
+          change.userId, change.sessionId)) {
+        setState(() {
+          _currentUserId = null;
+          _authenticatedUserId = null;
+        });
+        _routerDelegate.activatePasswordRecovery(
+            change.userId!, change.sessionId,
+            verified: false);
+      }
+      return;
+    }
+    if (_routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
+      if (!change.hasSession ||
+          !_routerDelegate.matchesRecoverySession(
+              change.userId, change.sessionId)) {
+        // signedOutや別ユーザーへの切替を検知した時点で更新権限を失効させる。
+        _routerDelegate.invalidatePasswordRecovery();
+      }
+      return;
+    }
+
+    final userId = change.userId;
+    if (change.isSessionExpired || _authService.isActiveSessionExpired) {
+      if (_currentUserId != null || _authenticatedUserId != null) {
+        setState(() {
+          _currentUserId = null;
+          _authenticatedUserId = null;
+        });
+        _routerDelegate.setAuthenticatedUser(null);
+      }
+      return;
+    }
+    if (userId == null ||
+        !change.isAuthenticated ||
+        !_authService.hasActiveSession ||
+        userId != _authService.activeUserId) {
+      if (_currentUserId == null && _authenticatedUserId == null) return;
       setState(() {
         _currentUserId = null;
         _authenticatedUserId = null;
       });
-      _routerDelegate.activatePasswordRecovery(change.userId!, change.sessionId,
-          verified: false);
+      _routerDelegate.setAuthenticatedUser(null);
       return;
     }
-    if (_routerDelegate.hasPasswordRecovery &&
-        (!change.hasSession ||
-            !_routerDelegate.matchesRecoverySession(
-                change.userId, change.sessionId))) {
-      // signedOutや別ユーザーへの切替を検知した時点で更新権限を失効させる。
-      _routerDelegate.invalidatePasswordRecovery();
+
+    if (_currentUserId == userId) return;
+    setState(() {
+      _currentUserId = userId;
+      _authenticatedUserId = userId;
+    });
+    _routerDelegate.setAuthenticatedUser(userId);
+    final onAuthenticated = widget.onAuthenticated;
+    if (onAuthenticated != null) {
+      onAuthenticated(userId);
+    } else {
+      _preloadAuthenticatedData(userId);
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_authSessionSubscription?.cancel());
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    if (_routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
+      return;
+    }
+    if (!_authService.isActiveSessionExpired) return;
+
+    setState(() {
+      _currentUserId = null;
+      _authenticatedUserId = null;
+    });
+    _routerDelegate.setAuthenticatedUser(null);
+    unawaited(_refreshExpiredSessionAfterResume());
+  }
+
+  Future<void> _refreshExpiredSessionAfterResume() async {
+    try {
+      await _authService.refreshExpiredSession();
+    } catch (_) {
+      // 更新失敗後の画面変更はsignedOutイベントへ委ね、現在のSessionを上書きしない。
+    }
   }
 
   Future<LoginSubmissionResult> _signIn({
@@ -760,7 +841,11 @@ class _MyAppState extends State<MyApp> {
 
   void _completeSignIn() {
     final userId = _authenticatedUserId;
-    if (userId == null || _routerDelegate.hasPasswordRecovery) return;
+    if (userId == null ||
+        _routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
+      return;
+    }
     setState(() {
       _currentUserId = userId;
       _loginNotice = null;

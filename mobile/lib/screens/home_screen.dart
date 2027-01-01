@@ -5,7 +5,6 @@ import '../constants/app_nav_items.dart';
 import '../constants/app_sizes.dart';
 import '../constants/app_strings.dart';
 import '../constants/app_text_styles.dart';
-import '../mocks/mock_data.dart';
 import '../models/match_history_item.dart';
 import '../models/user_stats.dart';
 import '../services/match_history_service.dart';
@@ -29,14 +28,14 @@ typedef HomeLogoutCallback = Future<String?> Function();
 class HomeScreen extends StatefulWidget {
   final MatchHistoryService? matchHistoryService;
   final MatchMemoService? matchMemoService;
-  final String? currentUserId;
+  final String currentUserId;
   final HomeLogoutCallback? onLogout;
 
   const HomeScreen({
     super.key,
     this.matchHistoryService,
     this.matchMemoService,
-    this.currentUserId,
+    required this.currentUserId,
     this.onLogout,
   });
 
@@ -87,8 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
         widget.matchHistoryService ?? MatchHistoryService.instance;
     _matchMemoService = widget.matchMemoService ??
         MatchMemoService(matchHistoryService: _matchHistoryService);
-    // 認証未実装のため、DB取得時の閲覧者はseed.sqlの仮ユーザーに固定する。
-    _currentUserId = widget.currentUserId ?? MockData.currentUserId;
+    _currentUserId = widget.currentUserId;
   }
 
   int get _homeNavIndex {
@@ -204,7 +202,9 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const MatchEntryScreen(),
+        builder: (context) => MatchEntryScreen(
+          currentUserId: _currentUserId,
+        ),
       ),
     );
   }
@@ -213,7 +213,9 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const MatchHistoryScreen(),
+        builder: (context) => MatchHistoryScreen(
+          currentUserId: _currentUserId,
+        ),
       ),
     );
   }
@@ -267,7 +269,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (selectedItem.label == AppStrings.navGroup) {
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (context) => const GroupListScreen()),
+        MaterialPageRoute(
+          builder: (context) => GroupListScreen(
+            currentUserId: _currentUserId,
+          ),
+        ),
       );
       return;
     }

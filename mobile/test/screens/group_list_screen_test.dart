@@ -13,7 +13,11 @@ import 'package:mobile/widgets/group_card.dart';
 void main() {
   Widget buildSubject({List<GroupSummary>? groups, GroupService? service}) {
     return MaterialApp(
-      home: GroupListScreen(groups: groups, groupService: service),
+      home: GroupListScreen(
+        groups: groups,
+        groupService: service,
+        currentUserId: 'user-1',
+      ),
     );
   }
 

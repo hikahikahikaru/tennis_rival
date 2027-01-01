@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 
 import '../constants/app_strings.dart';
-import '../mocks/mock_data.dart';
 import '../models/user_model.dart';
 import '../repositories/user_repository.dart';
 
@@ -43,13 +42,13 @@ class OpponentService {
 
   /// 対戦相手一覧を非同期で取得・キャッシュするメソッド
   ///
-  /// [currentUserId] 取得基準となるログインユーザーのID（未指定時は [MockData.currentUserId]）
+  /// [currentUserId] 取得基準となる認証済みユーザーのID
   /// [forceRefresh] trueにするとキャッシュを無視して再取得します（引っ張って更新など用）
   Future<List<UserModel>> loadOpponents({
-    String? currentUserId,
+    required String currentUserId,
     bool forceRefresh = false,
   }) async {
-    final targetUserId = currentUserId ?? MockData.currentUserId;
+    final targetUserId = currentUserId;
 
     // 1. 同一ユーザーのキャッシュが存在し、強制更新でなければ即座にキャッシュを返す
     if (_cachedUserId == targetUserId &&

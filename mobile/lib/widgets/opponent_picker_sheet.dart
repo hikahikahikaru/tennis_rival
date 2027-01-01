@@ -9,12 +9,13 @@ import '../services/opponent_service.dart';
 
 /// 対戦相手を選択するボトムシート（画面下から出るUI）
 class OpponentPickerSheet extends StatefulWidget {
-  /// 基準となるログインユーザーID（未指定時はデフォルト）
-  final String? currentUserId;
+  final String currentUserId;
+  final OpponentService? opponentService;
 
   const OpponentPickerSheet({
     super.key,
-    this.currentUserId,
+    required this.currentUserId,
+    this.opponentService,
   });
 
   /// シートを呼び出すためのショートカット関数
@@ -23,7 +24,8 @@ class OpponentPickerSheet extends StatefulWidget {
   /// キャンセル時や未選択で閉じた場合は `null` を返します。
   static Future<UserModel?> show(
     BuildContext context, {
-    String? currentUserId,
+    required String currentUserId,
+    OpponentService? opponentService,
   }) {
     return showModalBottomSheet<UserModel>(
       context: context,
@@ -33,7 +35,10 @@ class OpponentPickerSheet extends StatefulWidget {
         ),
       ),
       builder: (BuildContext context) {
-        return OpponentPickerSheet(currentUserId: currentUserId);
+        return OpponentPickerSheet(
+          currentUserId: currentUserId,
+          opponentService: opponentService,
+        );
       },
     );
   }
@@ -61,13 +66,15 @@ class _OpponentPickerSheetState extends State<OpponentPickerSheet> {
     });
 
     try {
-      final list = await OpponentService.instance.loadOpponents(
+      final opponents =
+          await (widget.opponentService ?? OpponentService.instance)
+              .loadOpponents(
         currentUserId: widget.currentUserId,
         forceRefresh: forceRefresh,
       );
       if (mounted) {
         setState(() {
-          _opponents = list;
+          _opponents = opponents;
           _isLoading = false;
           _hasError = false;
         });

@@ -6,12 +6,12 @@ import '../constants/app_colors.dart';
 import '../constants/app_sizes.dart';
 import '../constants/app_strings.dart';
 import '../constants/app_text_styles.dart';
-import '../mocks/mock_data.dart';
 import '../models/match_format.dart';
 import '../models/match_set_score.dart';
 import '../models/user_model.dart';
 import '../services/match_history_service.dart';
 import '../services/match_registration_service.dart';
+import '../services/opponent_service.dart';
 import '../widgets/match_date_picker.dart';
 import '../widgets/opponent_picker_sheet.dart';
 import '../widgets/primary_button.dart';
@@ -21,7 +21,18 @@ import 'match_confirm_screen.dart';
 import 'request_sent_screen.dart';
 
 class MatchEntryScreen extends StatefulWidget {
-  const MatchEntryScreen({super.key});
+  final String currentUserId;
+  final MatchRegistrationService? matchRegistrationService;
+  final OpponentService? opponentService;
+  final MatchHistoryService? matchHistoryService;
+
+  const MatchEntryScreen({
+    super.key,
+    required this.currentUserId,
+    this.matchRegistrationService,
+    this.opponentService,
+    this.matchHistoryService,
+  });
 
   @override
   State<MatchEntryScreen> createState() => _MatchEntryScreenState();
@@ -58,10 +69,12 @@ class _MatchEntryScreenState extends State<MatchEntryScreen> {
     _isRegistering = true;
     try {
       // 登録データへの変換とDB通信はServiceに委譲し、ScreenはUI状態を扱う。
-      await MatchRegistrationService.instance.registerSinglesMatch(
+      await (widget.matchRegistrationService ??
+              MatchRegistrationService.instance)
+          .registerSinglesMatch(
         matchDate: _selectedDate,
         matchFormat: _selectedFormat,
-        currentUserId: MockData.currentUserId,
+        currentUserId: widget.currentUserId,
         opponentUserId: opponent.id,
         setScores: setScores,
         clientRequestId: _registrationRequestId!,
@@ -83,7 +96,7 @@ class _MatchEntryScreenState extends State<MatchEntryScreen> {
     }
 
     // 画面離脱後でも、登録済み試合を次回のホーム表示で再取得できるようにする。
-    MatchHistoryService.instance.clearCache();
+    (widget.matchHistoryService ?? MatchHistoryService.instance).clearCache();
     if (!confirmContext.mounted) {
       return;
     }
@@ -110,7 +123,11 @@ class _MatchEntryScreenState extends State<MatchEntryScreen> {
 
   // 対戦相手選択シートを呼び出し、選択結果を画面状態に反映する処理
   Future<void> _handleOpponentSelection() async {
-    final picked = await OpponentPickerSheet.show(context);
+    final picked = await OpponentPickerSheet.show(
+      context,
+      currentUserId: widget.currentUserId,
+      opponentService: widget.opponentService,
+    );
     if (picked != null) {
       setState(() {
         _selectedOpponentUser = picked;
