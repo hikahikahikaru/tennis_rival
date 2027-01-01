@@ -587,7 +587,8 @@ class _MyAppState extends State<MyApp> {
       }
       return;
     }
-    if (_routerDelegate.hasPasswordRecovery) {
+    if (_routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
       if (!change.hasSession ||
           !_routerDelegate.matchesRecoverySession(
               change.userId, change.sessionId)) {
@@ -606,7 +607,6 @@ class _MyAppState extends State<MyApp> {
         });
         _routerDelegate.setAuthenticatedUser(null);
       }
-      unawaited(_refreshExpiredSession(change.userId, change.sessionId));
       return;
     }
     if (userId == null ||
@@ -633,43 +633,6 @@ class _MyAppState extends State<MyApp> {
       onAuthenticated(userId);
     } else {
       _preloadAuthenticatedData(userId);
-    }
-  }
-
-  Future<void> _refreshExpiredSession(
-    String? expectedUserId,
-    String? expectedSessionId,
-  ) async {
-    try {
-      final refreshed = await _authService.refreshExpiredSession();
-      if (!refreshed || !mounted || _routerDelegate.hasPasswordRecovery) {
-        return;
-      }
-      if (!_authService.hasActiveSession ||
-          _authService.activeUserId != expectedUserId ||
-          _authService.activeSessionId != expectedSessionId) {
-        return;
-      }
-      final userId = _authService.activeUserId;
-      if (userId == null || _currentUserId == userId) return;
-      setState(() {
-        _currentUserId = userId;
-        _authenticatedUserId = userId;
-      });
-      _routerDelegate.setAuthenticatedUser(userId);
-      final onAuthenticated = widget.onAuthenticated;
-      if (onAuthenticated != null) {
-        onAuthenticated(userId);
-      } else {
-        _preloadAuthenticatedData(userId);
-      }
-    } catch (_) {
-      if (!mounted || _routerDelegate.hasPasswordRecovery) return;
-      setState(() {
-        _currentUserId = null;
-        _authenticatedUserId = null;
-      });
-      _routerDelegate.setAuthenticatedUser(null);
     }
   }
 
@@ -851,7 +814,11 @@ class _MyAppState extends State<MyApp> {
 
   void _completeSignIn() {
     final userId = _authenticatedUserId;
-    if (userId == null || _routerDelegate.hasPasswordRecovery) return;
+    if (userId == null ||
+        _routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
+      return;
+    }
     setState(() {
       _currentUserId = userId;
       _loginNotice = null;

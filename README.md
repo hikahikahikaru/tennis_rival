@@ -276,6 +276,8 @@ DBのテーブルや制約を変更するときは、 [supabase/migrations/20260
 
 - ログイン済みの本人IDは `Supabase.instance.client.auth.currentSession?.user.id` を基準とし、画面からServiceまで明示的に引き継ぎます。
 - 未ログイン時やメール未確認セッションでは、ユーザー依存の取得・登録を開始しません。
+- Sessionが期限切れの場合は保護画面を表示し続けず、`refreshSession`完了後にだけホーム表示とユーザー依存プリロードを再開します。
+- `/reset-password`画面が開いている間は、通常ログインセッションが残っていても通常Authイベントをホーム遷移として扱いません。
 - ログアウトやユーザー変更時の全Serviceキャッシュ統合破棄は、認証変更時の対応で継続して整備します。
 - 本番環境のURLとPublishable keyは、環境ごとの `--dart-define` またはCI/CDのシークレットから注入します。
 - 試合結果のDB登録では、選択した `UserModel.id` を対戦相手の外部キーとして利用します。

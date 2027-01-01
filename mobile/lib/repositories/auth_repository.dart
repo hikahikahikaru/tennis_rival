@@ -161,10 +161,19 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Stream<AuthSessionChange> get authSessionChanges =>
-      client.auth.onAuthStateChange.asyncMap((state) async {
+      client.auth.onAuthStateChange.asyncExpand((state) async* {
         var session = state.session;
         final isRecovery = state.event == AuthChangeEvent.passwordRecovery;
         if (!isRecovery && session?.isExpired == true) {
+          yield AuthSessionChange(
+            type: AuthSessionChangeType.other,
+            userId: session?.user.id,
+            hasSession: true,
+            sessionId: authSessionId(session),
+            isPersistedRecovery: await recoveryStore.contains(session),
+            isEmailConfirmed: session?.user.emailConfirmedAt != null,
+            isSessionExpired: true,
+          );
           try {
             if (await refreshExpiredSession()) {
               session = client.auth.currentSession;
@@ -182,7 +191,7 @@ class SupabaseAuthRepository implements AuthRepository {
             verified = false;
           }
         }
-        return AuthSessionChange(
+        yield AuthSessionChange(
           type: switch (state.event) {
             AuthChangeEvent.passwordRecovery => verified
                 ? AuthSessionChangeType.passwordRecovery
