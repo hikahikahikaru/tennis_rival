@@ -1453,9 +1453,12 @@ void main() {
     );
 
     tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.paused,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
       AppLifecycleState.resumed,
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     repository.sessionId = 'new-session';
     repository.emitSessionChange(userId: 'new-user');
@@ -1466,6 +1469,38 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('home:new-user'), findsOneWidget);
+    expect(find.byType(LoginScreen), findsNothing);
+  });
+
+  testWidgets('別経路で同じセッション更新済みなら古い更新失敗を無視する', (tester) async {
+    final refreshCompletion = Completer<bool>();
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'refreshed-user',
+      refreshExpiredSessionCompleter: refreshCompletion,
+      activeSessionExpired: true,
+    );
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialUserId: 'refreshed-user',
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('home:refreshed-user'), findsNothing);
+
+    repository.emitSessionChange(userId: 'refreshed-user');
+    await tester.pumpAndSettle();
+    expect(find.text('home:refreshed-user'), findsOneWidget);
+
+    refreshCompletion.complete(false);
+    await tester.pumpAndSettle();
+
+    expect(find.text('home:refreshed-user'), findsOneWidget);
     expect(find.byType(LoginScreen), findsNothing);
   });
 
@@ -1677,7 +1712,7 @@ class _FakeAuthRepository implements AuthRepository {
   final _authSessionChanges = StreamController<AuthSessionChange>.broadcast();
 
   @override
-  bool get hasActiveSession => _hasActiveSession;
+  bool get hasActiveSession => _hasActiveSession && !_activeSessionExpired;
 
   @override
   bool get isActiveSessionExpired => _activeSessionExpired;

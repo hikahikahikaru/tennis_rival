@@ -681,8 +681,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           !isExpectedSessionCurrent()) {
         return;
       }
-      if (refreshed) {
-        // 成功時はRepositoryが発行するtokenRefreshedイベントで画面を復元する。
+      if (refreshed || _authService.hasActiveSession) {
+        // 同じSessionが別経路で更新済みなら、tokenRefreshedイベントによる復元を待つ。
         return;
       }
     } catch (_) {
