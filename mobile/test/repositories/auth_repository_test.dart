@@ -171,6 +171,55 @@ void main() {
       expect(client.auth.currentSession, isNull);
     });
 
+    test('期限切れセッションの並行更新は1つの通信へ共有する', () async {
+      final requests = <http.Request>[];
+      final refreshStarted = Completer<void>();
+      final refreshCompletion = Completer<http.Response>();
+      final client = _clientReturning(requests, (request) {
+        if (request.url.path == '/auth/v1/token' &&
+            request.url.queryParameters['grant_type'] == 'refresh_token') {
+          refreshStarted.complete();
+          return refreshCompletion.future;
+        }
+        return _jsonResponse({
+          'access_token': _jwt(exp: 1),
+          'token_type': 'bearer',
+          'expires_in': 1,
+          'refresh_token': 'initial-refresh-token',
+          'user': _userJson(),
+        }, request);
+      });
+      addTearDown(client.dispose);
+      final repository = SupabaseAuthRepository(client: client);
+      await repository.signIn(
+        email: 'takeshi@example.com',
+        password: 'password8',
+      );
+
+      final first = repository.refreshExpiredSession();
+      final second = repository.refreshExpiredSession();
+      await refreshStarted.future;
+      expect(
+        requests.where(
+          (request) =>
+              request.url.queryParameters['grant_type'] == 'refresh_token',
+        ),
+        hasLength(1),
+      );
+
+      refreshCompletion.complete(
+        _jsonResponse({
+          'access_token': _jwt(exp: 4102444800),
+          'token_type': 'bearer',
+          'expires_in': 3600,
+          'refresh_token': 'renewed-refresh-token',
+          'user': _userJson(),
+        }, requests.last),
+      );
+      expect(await Future.wait([first, second]), [true, true]);
+      expect(repository.hasActiveSession, isTrue);
+    });
+
     test('does not accept a session for an unconfirmed email', () async {
       final requests = <http.Request>[];
       final client = _clientReturning(requests, (request) {
@@ -391,3 +440,14 @@ Map<String, dynamic> _userJson() => {
       'created_at': '2026-10-25T00:00:00.000Z',
       'email_confirmed_at': '2026-10-25T00:01:00.000Z',
     };
+
+String _jwt({required int exp}) {
+  String encode(Object value) =>
+      base64Url.encode(utf8.encode(jsonEncode(value))).replaceAll('=', '');
+  return '${encode({'alg': 'HS256', 'typ': 'JWT'})}.${encode({
+        'sub': userId,
+        'session_id': 'test-session',
+        'iat': 1,
+        'exp': exp,
+      })}.AA';
+}

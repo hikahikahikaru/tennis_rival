@@ -104,6 +104,7 @@ class SupabaseAuthRepository implements AuthRepository {
   final SupabaseClient? _client;
   final RecoverySessionStore recoveryStore;
   final RecoveryAwareLocalStorage? sessionStorage;
+  Future<bool>? _expiredRefreshInFlight;
 
   SupabaseAuthRepository(
       {SupabaseClient? client,
@@ -210,10 +211,24 @@ class SupabaseAuthRepository implements AuthRepository {
       });
 
   @override
-  Future<bool> refreshExpiredSession() async {
+  Future<bool> refreshExpiredSession() {
     final session = client.auth.currentSession;
-    if (session == null) return false;
-    if (!session.isExpired) return true;
+    if (session == null) return Future.value(false);
+    if (!session.isExpired) return Future.value(true);
+    final inFlight = _expiredRefreshInFlight;
+    if (inFlight != null) return inFlight;
+
+    late final Future<bool> refresh;
+    refresh = _refreshExpiredSession().whenComplete(() {
+      if (identical(_expiredRefreshInFlight, refresh)) {
+        _expiredRefreshInFlight = null;
+      }
+    });
+    _expiredRefreshInFlight = refresh;
+    return refresh;
+  }
+
+  Future<bool> _refreshExpiredSession() async {
     final refreshed = await client.auth.refreshSession();
     return refreshed.session != null && !refreshed.session!.isExpired;
   }
