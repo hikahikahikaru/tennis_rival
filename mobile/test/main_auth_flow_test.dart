@@ -1401,6 +1401,41 @@ void main() {
     expect(preloadedUserIds, ['expired-user']);
   });
 
+  testWidgets('バックグラウンド復帰時の期限切れ更新中はホームを表示しない', (tester) async {
+    final refreshCompletion = Completer<bool>();
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'expired-user',
+      refreshExpiredSessionCompleter: refreshCompletion,
+      activeSessionExpired: true,
+    );
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialUserId: 'expired-user',
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.paused,
+    );
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.resumed,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('home:expired-user'), findsNothing);
+    expect(find.byType(LoginScreen), findsOneWidget);
+
+    refreshCompletion.complete(true);
+    await tester.pump();
+    repository.emitSessionChange(userId: 'expired-user');
+    await tester.pumpAndSettle();
+
+    expect(find.text('home:expired-user'), findsOneWidget);
+  });
+
   testWidgets('ログアウト通信が失敗してもセッション消失時はログインへ戻る', (tester) async {
     final repository = _FakeAuthRepository(
       hasActiveSession: true,
@@ -1572,8 +1607,11 @@ class _FakeAuthRepository implements AuthRepository {
     this.resetPasswordCompleter,
     this.updatePasswordCompleter,
     this.pendingRecovery = false,
+    this.refreshExpiredSessionCompleter,
+    this.activeSessionExpired = false,
     String? activeUserId,
   })  : _hasActiveSession = hasActiveSession,
+        _activeSessionExpired = activeSessionExpired,
         _activeUserId =
             activeUserId ?? (hasActiveSession ? 'recovery-user' : null);
 
@@ -1588,7 +1626,9 @@ class _FakeAuthRepository implements AuthRepository {
   final Completer<void>? updatePasswordCompleter;
   bool _hasActiveSession;
   final bool pendingRecovery;
-  bool _activeSessionExpired = false;
+  final Completer<bool>? refreshExpiredSessionCompleter;
+  final bool activeSessionExpired;
+  bool _activeSessionExpired;
   String sessionId = 'session-1';
   String? _activeUserId;
   int signInCallCount = 0;
@@ -1634,6 +1674,12 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<bool> refreshExpiredSession() async {
+    final completed = refreshExpiredSessionCompleter;
+    if (completed != null) {
+      final result = await completed.future;
+      if (result) _activeSessionExpired = false;
+      return result && hasActiveSession;
+    }
     _activeSessionExpired = false;
     return hasActiveSession;
   }

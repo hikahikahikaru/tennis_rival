@@ -481,7 +481,7 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late final AuthService _authService;
   late final _AppRouterDelegate _routerDelegate;
   late final _GuardedRouteInformationProvider _routeInformationProvider;
@@ -493,6 +493,7 @@ class _MyAppState extends State<MyApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _authService = widget.authService ?? AuthService();
     final initialRoutePath = widget.initialRoutePath ??
         Uri.parse(
@@ -638,8 +639,63 @@ class _MyAppState extends State<MyApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_authSessionSubscription?.cancel());
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    if (_routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
+      return;
+    }
+    if (!_authService.isActiveSessionExpired) return;
+
+    final expectedUserId = _authService.activeUserId;
+    final expectedSessionId = _authService.activeSessionId;
+    setState(() {
+      _currentUserId = null;
+      _authenticatedUserId = null;
+    });
+    _routerDelegate.setAuthenticatedUser(null);
+    unawaited(
+      _refreshExpiredSessionAfterResume(expectedUserId, expectedSessionId),
+    );
+  }
+
+  Future<void> _refreshExpiredSessionAfterResume(
+    String? expectedUserId,
+    String? expectedSessionId,
+  ) async {
+    try {
+      final refreshed = await _authService.refreshExpiredSession();
+      if (refreshed ||
+          !mounted ||
+          _routerDelegate.hasPasswordRecovery ||
+          _routerDelegate.isResetPasswordOpen) {
+        // 成功時はRepositoryが発行するtokenRefreshedイベントで画面を復元する。
+        return;
+      }
+      if (_authService.hasActiveSession &&
+          _authService.activeUserId == expectedUserId &&
+          _authService.activeSessionId == expectedSessionId) {
+        return;
+      }
+    } catch (_) {
+      if (!mounted) return;
+    }
+    if (!mounted ||
+        _routerDelegate.hasPasswordRecovery ||
+        _routerDelegate.isResetPasswordOpen) {
+      return;
+    }
+    setState(() {
+      _currentUserId = null;
+      _authenticatedUserId = null;
+    });
+    _routerDelegate.setAuthenticatedUser(null);
   }
 
   Future<LoginSubmissionResult> _signIn({
