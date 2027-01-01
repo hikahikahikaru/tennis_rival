@@ -653,51 +653,20 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     }
     if (!_authService.isActiveSessionExpired) return;
 
-    final expectedUserId = _authService.activeUserId;
-    final expectedSessionId = _authService.activeSessionId;
     setState(() {
       _currentUserId = null;
       _authenticatedUserId = null;
     });
     _routerDelegate.setAuthenticatedUser(null);
-    unawaited(
-      _refreshExpiredSessionAfterResume(expectedUserId, expectedSessionId),
-    );
+    unawaited(_refreshExpiredSessionAfterResume());
   }
 
-  Future<void> _refreshExpiredSessionAfterResume(
-    String? expectedUserId,
-    String? expectedSessionId,
-  ) async {
-    bool isExpectedSessionCurrent() =>
-        _authService.hasActiveSession &&
-        _authService.activeUserId == expectedUserId &&
-        _authService.activeSessionId == expectedSessionId;
+  Future<void> _refreshExpiredSessionAfterResume() async {
     try {
-      final refreshed = await _authService.refreshExpiredSession();
-      if (!mounted ||
-          _routerDelegate.hasPasswordRecovery ||
-          _routerDelegate.isResetPasswordOpen ||
-          !isExpectedSessionCurrent()) {
-        return;
-      }
-      if (refreshed || _authService.hasActiveSession) {
-        // 同じSessionが別経路で更新済みなら、tokenRefreshedイベントによる復元を待つ。
-        return;
-      }
+      await _authService.refreshExpiredSession();
     } catch (_) {
-      if (!mounted ||
-          _routerDelegate.hasPasswordRecovery ||
-          _routerDelegate.isResetPasswordOpen ||
-          !isExpectedSessionCurrent()) {
-        return;
-      }
+      // 更新失敗後の画面変更はsignedOutイベントへ委ね、現在のSessionを上書きしない。
     }
-    setState(() {
-      _currentUserId = null;
-      _authenticatedUserId = null;
-    });
-    _routerDelegate.setAuthenticatedUser(null);
   }
 
   Future<LoginSubmissionResult> _signIn({

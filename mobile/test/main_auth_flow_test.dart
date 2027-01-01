@@ -1504,6 +1504,39 @@ void main() {
     expect(find.byType(LoginScreen), findsNothing);
   });
 
+  testWidgets('同一セッション更新済み後の更新例外は有効なホームを維持する', (tester) async {
+    final refreshCompletion = Completer<bool>();
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'refreshed-user',
+      refreshExpiredSessionCompleter: refreshCompletion,
+      activeSessionExpired: true,
+    );
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialUserId: 'refreshed-user',
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    repository.emitSessionChange(userId: 'refreshed-user');
+    await tester.pumpAndSettle();
+    expect(find.text('home:refreshed-user'), findsOneWidget);
+
+    refreshCompletion.completeError(
+      AuthRetryableFetchException(message: 'offline'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('home:refreshed-user'), findsOneWidget);
+    expect(find.byType(LoginScreen), findsNothing);
+  });
+
   testWidgets('ログアウト通信が失敗してもセッション消失時はログインへ戻る', (tester) async {
     final repository = _FakeAuthRepository(
       hasActiveSession: true,
