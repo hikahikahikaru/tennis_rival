@@ -669,27 +669,29 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     String? expectedUserId,
     String? expectedSessionId,
   ) async {
+    bool isExpectedSessionCurrent() =>
+        _authService.hasActiveSession &&
+        _authService.activeUserId == expectedUserId &&
+        _authService.activeSessionId == expectedSessionId;
     try {
       final refreshed = await _authService.refreshExpiredSession();
-      if (refreshed ||
-          !mounted ||
+      if (!mounted ||
           _routerDelegate.hasPasswordRecovery ||
-          _routerDelegate.isResetPasswordOpen) {
+          _routerDelegate.isResetPasswordOpen ||
+          !isExpectedSessionCurrent()) {
+        return;
+      }
+      if (refreshed) {
         // 成功時はRepositoryが発行するtokenRefreshedイベントで画面を復元する。
         return;
       }
-      if (_authService.hasActiveSession &&
-          _authService.activeUserId == expectedUserId &&
-          _authService.activeSessionId == expectedSessionId) {
+    } catch (_) {
+      if (!mounted ||
+          _routerDelegate.hasPasswordRecovery ||
+          _routerDelegate.isResetPasswordOpen ||
+          !isExpectedSessionCurrent()) {
         return;
       }
-    } catch (_) {
-      if (!mounted) return;
-    }
-    if (!mounted ||
-        _routerDelegate.hasPasswordRecovery ||
-        _routerDelegate.isResetPasswordOpen) {
-      return;
     }
     setState(() {
       _currentUserId = null;

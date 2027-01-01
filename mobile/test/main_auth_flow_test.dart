@@ -1436,6 +1436,39 @@ void main() {
     expect(find.text('home:expired-user'), findsOneWidget);
   });
 
+  testWidgets('復帰中の更新失敗後に別ユーザーへ切り替わっていた結果を無視する', (tester) async {
+    final refreshCompletion = Completer<bool>();
+    final repository = _FakeAuthRepository(
+      hasActiveSession: true,
+      activeUserId: 'expired-user',
+      refreshExpiredSessionCompleter: refreshCompletion,
+      activeSessionExpired: true,
+    );
+    await tester.pumpWidget(
+      MyApp(
+        authService: AuthService(repository: repository),
+        initialUserId: 'expired-user',
+        homeBuilder: (userId, _) => Text('home:$userId'),
+      ),
+    );
+
+    tester.binding.handleAppLifecycleStateChanged(
+      AppLifecycleState.resumed,
+    );
+    await tester.pump();
+
+    repository.sessionId = 'new-session';
+    repository.emitSessionChange(userId: 'new-user');
+    await tester.pumpAndSettle();
+    expect(find.text('home:new-user'), findsOneWidget);
+
+    refreshCompletion.complete(false);
+    await tester.pumpAndSettle();
+
+    expect(find.text('home:new-user'), findsOneWidget);
+    expect(find.byType(LoginScreen), findsNothing);
+  });
+
   testWidgets('ログアウト通信が失敗してもセッション消失時はログインへ戻る', (tester) async {
     final repository = _FakeAuthRepository(
       hasActiveSession: true,
